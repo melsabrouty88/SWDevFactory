@@ -129,7 +129,36 @@ with tab_job_control:
                 
 
     with col_auto:
-        st.subheader("Auto-Triage Scheduler")
+        st.subheader("Auto-Triage & Scheduler")
+        if 'auto_trigger_msg' in st.session_state:
+            st.success(st.session_state['auto_trigger_msg'])
+
+        if st.button("🤖 Run Auto-Prioritization Now"):
+            trigger_script = os.path.join(settings['base_dir'], 'triggers', 'run_orchestrator.py')
+            try:
+                active_run_path = os.path.join(settings['base_dir'], 'logs', 'active_run.json')
+                os.makedirs(os.path.dirname(active_run_path), exist_ok=True)
+                with open(active_run_path, 'w') as f:
+                    json.dump({
+                        "status": "running",
+                        "ticket": "Auto-Prioritizing...",
+                        "current_agent": "Orchestrator (Auto-Triage)",
+                        "progress": 5,
+                        "message": "Fetching and scoring open GitHub issues..."
+                    }, f)
+
+                log_file_path = os.path.join(settings['base_dir'], 'logs', 'last_run.log')
+                with open(log_file_path, 'w') as f:
+                    subprocess.Popen(
+                        ['python3', trigger_script, '--auto'],
+                        stdout=f, stderr=subprocess.STDOUT
+                    )
+                st.session_state['auto_trigger_msg'] = "Auto-Prioritization triggered! Switch to the Home tab to see Live Tracking."
+                st.rerun()
+            except Exception as e:
+                st.error(f"Auto-Prioritization execution failed: {str(e)}")
+
+        st.markdown("---")
         schedule_interval = st.selectbox("Run frequency", ["Every 1 hour", "Every 4 hours", "Daily at midnight"])
         if st.button("💾 Save Schedule"):
             st.success(f"Schedule '{schedule_interval}' saved successfully! (Mocked)")

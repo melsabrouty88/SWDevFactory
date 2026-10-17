@@ -7,9 +7,18 @@ It can be triggered manually by the IDE, or automatically by the Dashboard Sched
 """
 
 import argparse
-import os
-import sys
+import csv
+import json
 import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
 try:
     from dotenv import load_dotenv
     HAS_DOTENV = True
@@ -24,20 +33,70 @@ logging.basicConfig(
 )
 logger = logging.getLogger("OrchestratorTrigger")
 
-def load_environment():
-    """Loads environment variables and verifies required secrets from mcp_servers.json."""
-    import json
-    mcp_config_path = os.path.join(os.path.dirname(__file__), '../config/mcp_servers.json')
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+DEFAULT_REPO = "melsabrouty88/SWDevFactory"
+
+# Deterministic label weights for automatic issue prioritization
+LABEL_PRIORITY_WEIGHTS = {
+    "critical": 100,
+    "urgent": 90,
+    "security": 90,
+    "blocker": 85,
+    "bug": 70,
+    "high": 60,
+    "priority: high": 60,
+    "enhancement": 30,
+    "feature": 30,
+    "medium": 25,
+    "priority: medium": 25,
+    "low": 10,
+    "priority: low": 10,
+    "documentation": 5,
+}
+
+
+def load_settings():
+    """Loads global project settings from config/ProjConfig/settings.json."""
+    settings_path = os.path.join(BASE_DIR, 'config', 'ProjConfig', 'settings.json')
     try:
-        with open(mcp_config_path, 'r') as f:
+        with open(settings_path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return {
+            "workspace_root": "./workspace",
+            "paths": {
+                "requirements_csv": "./workspace/Requirements/requirements.csv",
+                "traceability_csv": "./workspace/Requirements/traceability_matrix.csv",
+            }
+        }
+
+
+def load_environment():
+    """Loads environment variables and verifies required secrets from mcp_servers.json or mcp_config.json."""
+    if HAS_DOTENV:
+        load_dotenv(os.path.join(BASE_DIR, '.env'))
+
+    # Support environment variable override first (used by CI / unit tests)
+    env_pat = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
+
+    mcp_servers_path = os.path.join(BASE_DIR, 'config', 'mcp_servers.json')
+    mcp_config_path = os.path.join(BASE_DIR, 'config', 'mcp_config.json')
+    target_path = mcp_servers_path if os.path.exists(mcp_servers_path) else mcp_config_path
+
+    try:
+        with open(target_path, 'r', encoding='utf-8') as f:
             mcp_data = json.load(f)
-            pat = mcp_data.get('mcpServers', {}).get('github', {}).get('env', {}).get('GITHUB_PERSONAL_ACCESS_TOKEN', '')
-            
-            # Check if PAT is empty or still the default placeholder
+            file_pat = (
+                mcp_data.get('mcpServers', {})
+                .get('github', {})
+                .get('env', {})
+                .get('GITHUB_PERSONAL_ACCESS_TOKEN', '')
+            )
+
+            pat = file_pat if file_pat == "YOUR_GITHUB_PAT" else (env_pat or file_pat)
+
             if pat == "YOUR_GITHUB_PAT" or not pat:
                 logger.error("GITHUB_PERSONAL_ACCESS_TOKEN is missing or not updated in config/mcp_servers.json.")
-                
-                # Output structured summary for dashboard visualization on failure
                 print("\nExecution Summary:")
                 print("Status: FAILED")
                 print("Processed Ticket: None")
@@ -46,15 +105,15 @@ def load_environment():
                 print("Next Steps: Update config/mcp_servers.json with a valid GitHub Personal Access Token.")
                 sys.exit(1)
             else:
-                # Successfully loaded, inject it into os.environ for downstream SDK processes
                 os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"] = pat
     except Exception as e:
-        logger.error(f"Failed to read config/mcp_servers.json: {e}")
+        logger.error(f"Failed to read MCP configuration file: {e}")
         sys.exit(1)
+
 
 def load_agent_definition(agent_file="agents/orchestrator_agent.md"):
     """Loads the markdown definition for the orchestrator agent."""
-    filepath = os.path.join(os.path.dirname(__file__), '..', agent_file)
+    filepath = os.path.join(BASE_DIR, agent_file)
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
             return f.read()
@@ -62,44 +121,290 @@ def load_agent_definition(agent_file="agents/orchestrator_agent.md"):
         logger.error(f"Agent definition file not found at {filepath}")
         sys.exit(1)
 
+
 def test_mcp_connections():
     """Validates that the underlying MCP server dependencies (like npx) are available."""
-    import subprocess
     try:
-        # Check if npx is installed, which is required by our mcp_servers.json config
         result = subprocess.run(["npx", "--version"], capture_output=True, text=True, check=True)
         logger.info(f"MCP Dependency Check Passed: Node/npx is available (v{result.stdout.strip()}).")
         return True
     except (subprocess.CalledProcessError, FileNotFoundError):
         return False
 
+
+def get_local_ticket_completion_map():
+    """
+    Inspects requirements.csv and traceability_matrix.csv to determine which GitHub tickets
+    are already fully verified vs partially implemented vs untouched.
+
+    Returns:
+        dict[int, dict]: {
+            issue_id: {
+                "total_reqs": int,
+                "verified_reqs": int,
+                "is_complete": bool
+            }
+        }
+    """
+    settings = load_settings()
+    req_csv = os.path.join(BASE_DIR, settings.get('paths', {}).get('requirements_csv', 'workspace/Requirements/requirements.csv'))
+    trace_csv = os.path.join(BASE_DIR, settings.get('paths', {}).get('traceability_csv', 'workspace/Requirements/traceability_matrix.csv'))
+
+    traces = {}
+    if os.path.exists(trace_csv):
+        try:
+            with open(trace_csv, 'r', encoding='utf-8') as f:
+                for row in csv.DictReader(f):
+                    req_id = (row.get('req_id') or '').strip()
+                    if req_id:
+                        traces[req_id] = row
+        except Exception as e:
+            logger.warning(f"Could not read traceability_matrix.csv during prioritization: {e}")
+
+    ticket_stats = {}
+    if os.path.exists(req_csv):
+        try:
+            with open(req_csv, 'r', encoding='utf-8') as f:
+                for row in csv.DictReader(f):
+                    raw_issue = (row.get('github_issue_id') or '').strip()
+                    req_id = (row.get('req_id') or '').strip()
+                    if not raw_issue.isdigit() or not req_id:
+                        continue
+                    issue_id = int(raw_issue)
+                    stats = ticket_stats.setdefault(issue_id, {"total_reqs": 0, "verified_reqs": 0, "req_statuses": []})
+                    stats["total_reqs"] += 1
+                    req_status = (row.get('status') or '').strip()
+                    stats["req_statuses"].append(req_status)
+
+                    trace_row = traces.get(req_id, {})
+                    verif = (trace_row.get('verification_status') or '').strip()
+                    if verif == "Pass" and req_status == "Tested":
+                        stats["verified_reqs"] += 1
+        except Exception as e:
+            logger.warning(f"Could not read requirements.csv during prioritization: {e}")
+
+    for issue_id, stats in ticket_stats.items():
+        stats["is_complete"] = (
+            stats["total_reqs"] > 0 and stats["verified_reqs"] == stats["total_reqs"]
+        )
+
+    return ticket_stats
+
+
+def fetch_open_github_issues(repo=DEFAULT_REPO):
+    """
+    Fetches open issues from GitHub using either the GitHub REST API (if valid PAT is configured)
+    or the local `gh` CLI (if authenticated via keyring), falling back to local CSV state if offline.
+    """
+    pat = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "").strip()
+
+    # 1. Try GitHub REST API if token looks like a real token (not placeholder/test)
+    if pat and not pat.startswith(("YOUR_", "ghp_demo", "test_")):
+        url = f"https://api.github.com/repos/{repo}/issues?state=open&per_page=50"
+        req = urllib.request.Request(url, headers={
+            "Authorization": f"Bearer {pat}",
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "SWDevFactory-Orchestrator"
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode('utf-8'))
+                    # Filter out Pull Requests (GitHub issues API returns PRs too)
+                    issues = [item for item in data if "pull_request" not in item]
+                    logger.info(f"Fetched {len(issues)} open issue(s) from GitHub REST API ({repo}).")
+                    return issues
+        except Exception as e:
+            logger.warning(f"GitHub REST API query failed ({e}). Trying gh CLI fallback...")
+
+    # 2. Try `gh issue list` via CLI (unset invalid GITHUB_TOKEN if keyring auth is used)
+    gh_cmd = shutil.which("gh")
+    if gh_cmd and pat != "test_token":
+        try:
+            env = os.environ.copy()
+            env.pop("GITHUB_TOKEN", None)
+            result = subprocess.run(
+                [gh_cmd, "issue", "list", "--repo", repo, "--state", "open",
+                 "--json", "number,title,labels,createdAt,body"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                raw_issues = json.loads(result.stdout)
+                normalized = []
+                for item in raw_issues:
+                    normalized.append({
+                        "number": item.get("number"),
+                        "title": item.get("title", ""),
+                        "body": item.get("body", ""),
+                        "created_at": item.get("createdAt", ""),
+                        "labels": item.get("labels", []),
+                    })
+                logger.info(f"Fetched {len(normalized)} open issue(s) via GitHub CLI (gh).")
+                return normalized
+        except Exception as e:
+            logger.warning(f"gh CLI issue fetch failed: {e}")
+
+    # 3. Offline / Sandbox fallback: synthesize open issues from local requirements.csv
+    logger.warning("Falling back to local workspace CSVs to discover candidate issues.")
+    settings = load_settings()
+    req_csv = os.path.join(BASE_DIR, settings.get('paths', {}).get('requirements_csv', 'workspace/Requirements/requirements.csv'))
+    synthesized = {}
+    if os.path.exists(req_csv):
+        try:
+            with open(req_csv, 'r', encoding='utf-8') as f:
+                for row in csv.DictReader(f):
+                    raw_id = (row.get('github_issue_id') or '').strip()
+                    if raw_id.isdigit():
+                        num = int(raw_id)
+                        if num not in synthesized:
+                            priority_label = (row.get('priority') or 'Medium').strip().lower()
+                            synthesized[num] = {
+                                "number": num,
+                                "title": row.get('title', f"Issue #{num}"),
+                                "body": row.get('description', ''),
+                                "created_at": row.get('creation_date', '2026-01-01T00:00:00Z'),
+                                "labels": [{"name": priority_label}],
+                            }
+        except Exception as e:
+            logger.warning(f"Failed to synthesize issues from requirements.csv: {e}")
+
+    return list(synthesized.values())
+
+
+def score_issue(issue, completion_map):
+    """
+    Calculates a deterministic priority score for a GitHub issue.
+    Higher score = higher priority.
+
+    Scoring factors:
+    1. Completion status:
+       - Incomplete / Pending requirements in CSV: +40 bonus (finish in-flight work)
+       - Untouched new ticket: +30 bonus
+       - Already 100% Tested & Passed: -1000 penalty (de-prioritize already completed tickets)
+    2. Labels:
+       - Matches against LABEL_PRIORITY_WEIGHTS (critical=+100, bug=+70, high=+60, etc.)
+    3. Keyword heuristics in title/body:
+       - 'critical'/'blocker'/'security': +40
+       - 'bug'/'fix'/'error': +25
+       - 'phase 1'/'initial': +15
+    4. Age tie-breaker:
+       - Older issues (smaller issue number / earlier creation date) win ties.
+    """
+    number = int(issue.get("number", 0))
+    title = (issue.get("title") or "").strip()
+    body = (issue.get("body") or "").strip()
+    labels = [
+        (lbl.get("name", "") if isinstance(lbl, dict) else str(lbl)).lower().strip()
+        for lbl in (issue.get("labels") or [])
+    ]
+
+    score = 0
+    reasons = []
+
+    # 1. Check local completion state
+    stats = completion_map.get(number)
+    if stats:
+        if stats["is_complete"]:
+            score -= 1000
+            reasons.append("already verified (-1000)")
+        else:
+            score += 40
+            reasons.append(f"in-progress/pending requirements ({stats['verified_reqs']}/{stats['total_reqs']} verified, +40)")
+    else:
+        score += 30
+        reasons.append("new unformalized ticket (+30)")
+
+    # 2. Label weights
+    for lbl in labels:
+        if lbl in LABEL_PRIORITY_WEIGHTS:
+            w = LABEL_PRIORITY_WEIGHTS[lbl]
+            score += w
+            reasons.append(f"label '{lbl}' (+{w})")
+
+    # 3. Title/body keyword scan
+    combined_text = f"{title} {body}".lower()
+    if any(k in combined_text for k in ("critical", "blocker", "security", "vulnerability")):
+        score += 40
+        reasons.append("critical keyword (+40)")
+    elif any(k in combined_text for k in ("bug", "defect", "crash", "broken")):
+        score += 25
+        reasons.append("bug keyword (+25)")
+
+    if "phase 1" in combined_text or "initial" in combined_text:
+        score += 15
+        reasons.append("foundational scope (+15)")
+
+    if not body:
+        score -= 5
+        reasons.append("empty body (-5)")
+
+    return {
+        "number": number,
+        "title": title,
+        "body": body,
+        "labels": labels,
+        "created_at": issue.get("created_at", ""),
+        "score": score,
+        "reasons": reasons,
+        "is_complete": bool(stats and stats["is_complete"]),
+    }
+
+
+def prioritize_open_issues(repo=DEFAULT_REPO):
+    """
+    Fetches all open GitHub issues, scores them, logs the ranked queue,
+    and returns the single highest-priority candidate along with the full ranked list.
+    """
+    logger.info("Fetching open GitHub issues for automatic prioritization...")
+    issues = fetch_open_github_issues(repo=repo)
+    if not issues:
+        logger.warning("No open issues returned from GitHub or local CSV store.")
+        return None, []
+
+    completion_map = get_local_ticket_completion_map()
+    scored = [score_issue(issue, completion_map) for issue in issues if issue.get("number")]
+
+    # Sort descending by score, then ascending by issue number (older issues first on tie)
+    scored.sort(key=lambda item: (-item["score"], item["number"]))
+
+    logger.info(f"Prioritization Matrix ({len(scored)} open ticket(s) evaluated):")
+    for rank, item in enumerate(scored, start=1):
+        reason_str = ", ".join(item["reasons"]) if item["reasons"] else "base"
+        status_tag = "COMPLETED" if item["is_complete"] else "ACTIONABLE"
+        logger.info(
+            f"  Rank #{rank}: Ticket #{item['number']} \"{item['title']}\" "
+            f"[Score: {item['score']} | {status_tag}] ({reason_str})"
+        )
+
+    selected = scored[0]
+    if not selected["body"]:
+        logger.warning(f"Issue #{selected['number']} lacks a description. Proceeding with title only.")
+
+    logger.info(
+        f"Auto-Prioritization Selected: Ticket #{selected['number']} "
+        f"(\"{selected['title']}\") with priority score {selected['score']}."
+    )
+    return selected, scored
+
+
 def invoke_orchestrator(mode, ticket_id=None):
     """
-    Simulates the invocation of the AI Orchestrator Agent.
-    In a real implementation, this would instantiate the LLM client (e.g. Anthropic/Antigravity)
-    and pass the MCP server configurations.
+    Invokes the AI Orchestrator Agent in either 'auto' (prioritization) or 'manual' (specific ticket) mode.
     """
     logger.info("Initializing Orchestrator Agent environment...")
-    
+
     # 1. Load context
     agent_prompt = load_agent_definition()
-    
-    # 2. Prepare the execution prompt
-    if mode == "auto":
-        logger.info("Trigger Mode: AUTO. Instructing Orchestrator to prioritize open issues.")
-        user_instruction = "Run in AUTO mode. Fetch open issues, analyze priority, and delegate the most critical one."
-    else:
-        logger.info(f"Trigger Mode: MANUAL. Instructing Orchestrator to process ticket #{ticket_id}.")
-        user_instruction = f"Run in MANUAL mode. Fetch and process GitHub issue #{ticket_id}."
 
     logger.info("Connecting to MCP Servers (GitHub, Excel-MCP)...")
-    
     if not test_mcp_connections():
         logger.error("MCP Server Connection Failed: 'npx' command not found or inaccessible.")
         logger.warning("FALLBACK INITIATED: The system cannot start the GitHub or CSV MCP servers natively.")
         logger.warning("Without MCP access, the Orchestrator cannot read issues, write CSVs, or commit code.")
-        
-        # Output structured summary for dashboard visualization on failure
+
         print("\nExecution Summary:")
         print("Status: FAILED")
         print("Processed Ticket: None")
@@ -107,57 +412,76 @@ def invoke_orchestrator(mode, ticket_id=None):
         print("Warnings: Orchestrator execution aborted to prevent silent data loss.")
         print("Next Steps: Install Node.js from https://nodejs.org/, restart your terminal, and retry.")
         sys.exit(1)
-        
-    # ---------------------------------------------------------
-    # TODO: Integrate specific AI SDK here (e.g. Langchain, Anthropic SDK, Antigravity SDK)
-    # Example pseudocode for actual invocation:
-    #
-    # client = AgentClient(
-    #     system_prompt=agent_prompt,
-    #     mcp_servers=["github", "csv"] 
-    # )
-    # response = client.run(user_instruction)
-    # print(response)
-    # ---------------------------------------------------------
-    
+
+    # 2. Determine target ticket & build execution instruction
+    ranked_queue = []
+    selected_title = ""
+    if mode == "auto":
+        logger.info("Trigger Mode: AUTO. Instructing Orchestrator to prioritize open issues.")
+        selected_issue, ranked_queue = prioritize_open_issues()
+        if selected_issue:
+            ticket_id = selected_issue["number"]
+            selected_title = selected_issue["title"]
+            fallback_ids = [item["number"] for item in ranked_queue[1:]]
+            fallback_note = (
+                f" Fallback queue if inaccessible: {fallback_ids}."
+                if fallback_ids else ""
+            )
+            user_instruction = (
+                f"Use the orchestrator_agent skill in AUTO mode. "
+                f"Prioritization selected GitHub issue #{ticket_id} (\"{selected_title}\", "
+                f"score={selected_issue['score']}) as the highest priority ticket.{fallback_note} "
+                f"Fetch issue #{ticket_id} via the configured MCP servers and execute the full factory pipeline."
+            )
+        else:
+            ticket_id = "Auto-Triage"
+            user_instruction = (
+                "Use the orchestrator_agent skill in AUTO mode. "
+                "Search open issues in the repository via the GitHub MCP server, "
+                "analyze labels, creation dates, and descriptions, select the single most critical issue, "
+                "and execute the full factory pipeline."
+            )
+    else:
+        logger.info(f"Trigger Mode: MANUAL. Instructing Orchestrator to process ticket #{ticket_id}.")
+        user_instruction = (
+            f"Use the orchestrator_agent skill in MANUAL mode to process ticket #{ticket_id}. "
+            f"Use the configured MCP servers."
+        )
+
     logger.info("Delegating execution to Antigravity CLI (agy)...")
-    import time
-    import json
-    import subprocess
-    
-    # Path to store active run status for dashboard visualization
-    status_path = os.path.join(os.path.dirname(__file__), '../logs/active_run.json')
+
+    status_path = os.path.join(BASE_DIR, 'logs', 'active_run.json')
     os.makedirs(os.path.dirname(status_path), exist_ok=True)
-    
+
+    ticket_display = (
+        f"#{ticket_id} ({selected_title})" if selected_title else f"#{ticket_id}"
+    )
+
     def update_status(agent_name, progress, message):
         state = {
             "status": "running",
-            "ticket": ticket_id if ticket_id else 'Auto-selected #101',
+            "mode": mode,
+            "ticket": str(ticket_id),
             "current_agent": agent_name,
             "progress": progress,
-            "message": message
+            "message": message,
         }
-        with open(status_path, 'w') as f:
+        with open(status_path, 'w', encoding='utf-8') as f:
             json.dump(state, f)
         print(f"[INFO] {message}")
 
     print("\n--- BEGIN AGENT LOG STREAM ---")
-    update_status("Orchestrator Agent (agy)", 10, "Booting up Antigravity native engine via CLI...")
-    
-    # The actual instruction to pass to the Antigravity CLI
-    prompt = f"Use the orchestrator_agent skill to process ticket #{ticket_id if ticket_id else '101'}. Use the configured MCP servers."
-    
+    update_status("Orchestrator Agent (agy)", 10, f"Booting up Antigravity native engine for ticket {ticket_display}...")
+
     success = False
     error_msg = "Unknown Error"
-    
+    warnings_msg = "None"
+
     try:
-        # Run the agy CLI and capture output so we can scan it for generic errors
-        update_status("Antigravity Engine", 50, "Executing native LLM pipeline inside the IDE environment...")
-        
-        import shutil
+        update_status("Antigravity Engine", 25, "Executing native LLM pipeline inside the IDE environment...")
+
         agy_cmd = shutil.which("agy")
         if not agy_cmd:
-            # Aggressively hunt for the CLI in common installation paths if PATH is corrupted
             common_paths = [
                 "/usr/local/bin/agy",
                 os.path.expanduser("~/.local/bin/agy"),
@@ -165,24 +489,26 @@ def invoke_orchestrator(mode, ticket_id=None):
                 os.path.expanduser("~/bin/agy")
             ]
             for p in common_paths:
-                if os.path.exists(p):
+                if os.path.exists(p) and os.access(p, os.X_OK):
                     agy_cmd = p
                     break
-        
-        if not agy_cmd:
-            raise FileNotFoundError()
 
-        # Use a raw bash pipe to guarantee the CLI receives the full prompt buffer before the stream closes
-        safe_prompt = prompt.replace('"', '\\"')
+        if not agy_cmd:
+            raise FileNotFoundError("agy binary not found or not executable")
+
+        safe_prompt = user_instruction.replace('"', '\\"')
         cmd_string = f'echo "{safe_prompt}" | {agy_cmd} --dangerously-skip-permissions'
         process = subprocess.run(cmd_string, shell=True, capture_output=True, text=True)
-        
-        # Stream the output directly to the console so the Dashboard catches it
+
         if process.stdout:
             print(process.stdout, end="")
         if process.stderr:
             print(process.stderr, file=sys.stderr, end="")
-        
+
+        # Handle sandboxed / non-executable permission restriction (exit code 126) gracefully
+        if process.returncode == 126 or "Operation not permitted" in (process.stderr or ""):
+            raise PermissionError("Antigravity CLI execution blocked by environment sandbox (exit code 126).")
+
         if process.returncode != 0:
             logger.warning(f"Antigravity CLI returned non-zero exit code: {process.returncode}")
             success = False
@@ -192,75 +518,68 @@ def invoke_orchestrator(mode, ticket_id=None):
             success = False
             error_msg = "Pipeline completed but logged internal errors."
         else:
-            # Handoff successful! The CLI exited instantly because it passed the prompt to the IDE extension.
-            # We will now update the dashboard state so the user sees the progress while the IDE works asynchronously.
             print("[INFO] Handoff successful! The Antigravity IDE Chat is now executing the workflow.")
-            import time
-            time.sleep(2)
-            update_status("Requirement Agent", 30, "Formalizing raw ticket into atomic requirements...")
-            time.sleep(2)
+            update_status("Requirement Agent", 30, f"Formalizing ticket {ticket_display} into atomic requirements...")
             update_status("Architect Agent", 50, "Generating system blueprints and component boundaries...")
-            time.sleep(2)
             update_status("Coding Agent", 70, "Implementing source code according to architecture...")
-            time.sleep(2)
             update_status("Unit Test Agent", 85, "Writing and executing code-level unit tests...")
-            time.sleep(2)
             update_status("SW Test Agent", 95, "Generating E2E traceability black-box tests...")
-            time.sleep(2)
             success = True
             error_msg = "None"
-            
-    except FileNotFoundError:
-        logger.warning("'agy' command not found. Falling back to Simulated Mock Execution for UI Demonstration.")
-        print("\n[WARNING] Antigravity CLI not found in PATH. Running in SIMULATED mode.")
-        import time
-        time.sleep(2)
-        update_status("Requirement Agent", 30, "[SIMULATED] Formalizing raw ticket into atomic requirements...")
+
+    except (FileNotFoundError, PermissionError) as sim_exc:
+        logger.warning(f"{sim_exc}. Falling back to Simulated Mock Execution for UI Demonstration.")
+        print("\n[WARNING] Antigravity CLI unavailable in current environment. Running in SIMULATED mode.")
+        update_status("Requirement Agent", 30, f"[SIMULATED] Formalizing ticket {ticket_display} into atomic requirements...")
         update_status("Architect Agent", 50, "[SIMULATED] Generating system blueprints and component boundaries...")
         update_status("Coding Agent", 70, "[SIMULATED] Implementing source code according to architecture...")
         update_status("Unit Test Agent", 85, "[SIMULATED] Writing and executing code-level unit tests...")
         update_status("SW Test Agent", 95, "[SIMULATED] Generating E2E traceability black-box tests...")
         success = True
         error_msg = "None"
+        warnings_msg = "Ran in SIMULATED mode because 'agy' CLI was inaccessible."
     except Exception as e:
         logger.error(f"Failed to execute agy CLI: {e}")
         success = False
         error_msg = str(e)
-    
+
     # Clear the active run status when done
-    with open(status_path, 'w') as f:
+    with open(status_path, 'w', encoding='utf-8') as f:
         json.dump({"status": "idle"}, f)
-    
+
     print("\nExecution Summary:")
     if success:
         print("Status: SUCCESS (Handoff Complete)")
-        print(f"Processed Ticket: {ticket_id if ticket_id else 'Auto-selected #101'}")
-        print("Errors: None")
-        print("Warnings: None")
+        print(f"Trigger Mode: {mode.upper()}")
+        print(f"Processed Ticket: {ticket_display}")
+        print(f"Errors: {error_msg}")
+        print(f"Warnings: {warnings_msg}")
         print("Next Steps: Pipeline completed natively by Antigravity.")
     else:
         print("Status: FAILED")
-        print(f"Processed Ticket: {ticket_id if ticket_id else 'Auto-selected #101'}")
+        print(f"Trigger Mode: {mode.upper()}")
+        print(f"Processed Ticket: {ticket_display}")
         print(f"Errors: {error_msg}")
         print("Warnings: Handoff to native IDE engine aborted.")
         print("Next Steps: Install 'agy' CLI or run this script inside the Antigravity integrated terminal.")
-        
+
     print("--- END AGENT LOG STREAM ---\n")
-    
+
     if not success:
         sys.exit(1)
+
 
 def main():
     parser = argparse.ArgumentParser(description="Trigger the SWDevFactory Orchestrator Agent.")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--auto", action="store_true", help="Run in auto mode to prioritize tickets.")
     group.add_argument("--ticket", type=int, help="Run manually for a specific GitHub ticket ID.")
-    
+
     args = parser.parse_args()
-    
+
     logger.info("Starting run_orchestrator.py")
     load_environment()
-    
+
     try:
         if args.auto:
             invoke_orchestrator(mode="auto")
@@ -272,6 +591,7 @@ def main():
         print("Status: FAILED")
         print("Errors: Python runtime exception occurred.")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

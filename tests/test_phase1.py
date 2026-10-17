@@ -118,5 +118,53 @@ class TestPhase1(unittest.TestCase):
             with open(mcp_path, 'w') as f:
                 f.write(original_content)
 
+    def test_auto_prioritization_scoring_and_selection(self):
+        import sys
+        sys.path.insert(0, os.path.join(self.base_dir, 'triggers'))
+        import run_orchestrator
+
+        completion_map = {
+            1: {"total_reqs": 2, "verified_reqs": 0, "is_complete": False},
+            2: {"total_reqs": 2, "verified_reqs": 2, "is_complete": True},
+        }
+
+        issue_completed = {
+            "number": 2,
+            "title": "Traffic light color update timer",
+            "body": "Add timer for traffic light",
+            "labels": [{"name": "enhancement"}],
+            "created_at": "2026-10-10T15:39:04Z",
+        }
+        issue_pending = {
+            "number": 1,
+            "title": "Web Interface Requirements phase 1",
+            "body": "Initial requirements draft for demo project",
+            "labels": [{"name": "high"}],
+            "created_at": "2026-10-10T11:00:17Z",
+        }
+        issue_critical_bug = {
+            "number": 3,
+            "title": "Critical crash when toggling rapid buttons",
+            "body": "Security blocker defect in state handler",
+            "labels": [{"name": "critical"}, {"name": "bug"}],
+            "created_at": "2026-10-11T09:00:00Z",
+        }
+
+        s_completed = run_orchestrator.score_issue(issue_completed, completion_map)
+        s_pending = run_orchestrator.score_issue(issue_pending, completion_map)
+        s_critical = run_orchestrator.score_issue(issue_critical_bug, completion_map)
+
+        # Completed ticket is heavily de-prioritized (< 0)
+        self.assertLess(s_completed["score"], 0)
+        self.assertTrue(s_completed["is_complete"])
+
+        # Pending ticket outranks completed ticket
+        self.assertGreater(s_pending["score"], s_completed["score"])
+        self.assertFalse(s_pending["is_complete"])
+
+        # Critical bug ticket outranks standard pending ticket
+        self.assertGreater(s_critical["score"], s_pending["score"])
+
 if __name__ == '__main__':
     unittest.main()
+
