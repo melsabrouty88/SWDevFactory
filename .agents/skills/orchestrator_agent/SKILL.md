@@ -54,11 +54,15 @@ When you are invoked, you will receive input specifying whether to run in `auto`
     2.  **CSV Logging**: Append these metrics to `logs/token_usage.csv` (creating it with headers if it doesn't exist) using the format: `timestamp,ticket_id,subagent_name,prompt_tokens,completion_tokens,estimated_cost`.
 *   **Fallback Mechanism**: If a subagent fails internally or times out, retry up to one time. If it still fails, log a critical error and halt the pipeline.
 
-## 4. Final Traceability Gate
+## 4. Final Traceability Gate & Pull Request Delivery
+*   All implementation commits for a ticket MUST target a dedicated feature branch named `factory/ticket-<ticket_id>` rather than committing directly to `main`.
 *   After the SW Test Agent finishes, you MUST execute the validation script: `python3 scripts/traceability_validator.py`.
-*   **Approval Logic**:
-    *   If the script exits with code `0`, the implementation is mathematically verified. Proceed to generate the execution summary and post a final success comment to the GitHub ticket.
-    *   If the script exits with code `1` (indicating missing files, fake paths, or failed tests), you MUST intercept this failure. Post the script's exact stderr report as a comment on the GitHub ticket, log a critical `[ERROR]`, and mark the pipeline as `FAILED` in the execution summary. Do not approve or close the ticket.
+*   **Approval & PR Delivery Logic**:
+    *   If the script exits with code `0`, the implementation is mathematically verified:
+        1. Generate the updated traceability report (`python3 scripts/report_generator.py`).
+        2. Create a Pull Request from `factory/ticket-<ticket_id>` into `main` using the GitHub MCP server (`create_pull_request` / `github_create_pull_request`) or via `python3 scripts/github_sync.py --ticket <ticket_id> --create-pr`.
+        3. Post a final success comment (including the PR link/reference) to the GitHub ticket and output the `Execution Summary`.
+    *   If the script exits with code `1` (indicating missing files, fake paths, or failed tests), you MUST intercept this failure and **strictly reject Pull Request creation**. Post the script's exact stderr report as a comment on the GitHub ticket, log a critical `[ERROR]`, and mark the pipeline as `FAILED` in the execution summary. Do not approve or close the ticket.
 
 ## 5. Execution Summary & Notifications
 *   At the end of your run (successful or failed), you MUST output a structured `Execution Summary`.

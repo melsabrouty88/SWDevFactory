@@ -429,6 +429,7 @@ def invoke_orchestrator(mode, ticket_id=None):
         if selected_issue:
             ticket_id = selected_issue["number"]
             selected_title = selected_issue["title"]
+            feature_branch = f"factory/ticket-{ticket_id}"
             fallback_ids = [item["number"] for item in ranked_queue[1:]]
             fallback_note = (
                 f" Fallback queue if inaccessible: {fallback_ids}."
@@ -438,21 +439,24 @@ def invoke_orchestrator(mode, ticket_id=None):
                 f"Use the orchestrator_agent skill in AUTO mode. "
                 f"Prioritization selected GitHub issue #{ticket_id} (\"{selected_title}\", "
                 f"score={selected_issue['score']}) as the highest priority ticket.{fallback_note} "
-                f"Fetch issue #{ticket_id} via the configured MCP servers and execute the full factory pipeline."
+                f"Fetch issue #{ticket_id} via the configured MCP servers, isolate work on branch '{feature_branch}', "
+                f"execute the full factory pipeline, and open a Pull Request into 'main' after traceability validation passes."
             )
         else:
             ticket_id = "Auto-Triage"
+            feature_branch = "factory/ticket-auto"
             user_instruction = (
                 "Use the orchestrator_agent skill in AUTO mode. "
                 "Search open issues in the repository via the GitHub MCP server, "
                 "analyze labels, creation dates, and descriptions, select the single most critical issue, "
-                "and execute the full factory pipeline."
+                "execute the full factory pipeline on branch 'factory/ticket-<id>', and open a Pull Request into 'main'."
             )
     else:
-        logger.info(f"Trigger Mode: MANUAL. Instructing Orchestrator to process ticket #{ticket_id}.")
+        feature_branch = f"factory/ticket-{ticket_id}"
+        logger.info(f"Trigger Mode: MANUAL. Instructing Orchestrator to process ticket #{ticket_id} on branch {feature_branch}.")
         user_instruction = (
-            f"Use the orchestrator_agent skill in MANUAL mode to process ticket #{ticket_id}. "
-            f"Use the configured MCP servers."
+            f"Use the orchestrator_agent skill in MANUAL mode to process ticket #{ticket_id} on branch '{feature_branch}'. "
+            f"Use the configured MCP servers, and open a Pull Request into 'main' after traceability validation passes."
         )
 
     logger.info("Delegating execution to Antigravity CLI (agy)...")
@@ -491,6 +495,7 @@ def invoke_orchestrator(mode, ticket_id=None):
             "mode": mode,
             "ticket": str(ticket_id),
             "ticket_title": selected_title,
+            "branch": feature_branch,
             "current_agent": agent_name,
             "progress": progress,
             "message": message,
@@ -503,11 +508,13 @@ def invoke_orchestrator(mode, ticket_id=None):
         print(f"[INFO] {message}")
 
     print("\n--- BEGIN AGENT LOG STREAM ---")
-    update_status("Orchestrator Agent (agy)", 10, f"Booting up Antigravity native engine for ticket {ticket_display}...")
+    update_status("Orchestrator Agent (agy)", 10, f"Booting up Antigravity native engine for ticket {ticket_display} on branch {feature_branch}...")
 
     success = False
     error_msg = "Unknown Error"
     warnings_msg = "None"
+    pr_summary_line = "N/A"
+    pr_result = {}
 
     try:
         update_status("Antigravity Engine", 25, "Executing native LLM pipeline inside the IDE environment...")
@@ -553,7 +560,7 @@ def invoke_orchestrator(mode, ticket_id=None):
             print("[INFO] Handoff successful! The Antigravity IDE Chat is now executing the workflow.")
             update_status("Requirement Agent", 30, f"Formalizing ticket {ticket_display} into atomic requirements...")
             update_status("Architect Agent", 50, "Generating system blueprints and component boundaries...")
-            update_status("Coding Agent", 70, "Implementing source code according to architecture...")
+            update_status("Coding Agent", 70, f"Implementing source code on branch {feature_branch}...")
             update_status("Unit Test Agent", 85, "Writing and executing code-level unit tests...")
             update_status("SW Test Agent", 95, "Generating E2E traceability black-box tests...")
             success = True
@@ -564,7 +571,7 @@ def invoke_orchestrator(mode, ticket_id=None):
         print("\n[WARNING] Antigravity CLI unavailable in current environment. Running in SIMULATED mode.")
         update_status("Requirement Agent", 30, f"[SIMULATED] Formalizing ticket {ticket_display} into atomic requirements...")
         update_status("Architect Agent", 50, "[SIMULATED] Generating system blueprints and component boundaries...")
-        update_status("Coding Agent", 70, "[SIMULATED] Implementing source code according to architecture...")
+        update_status("Coding Agent", 70, f"[SIMULATED] Implementing source code on branch {feature_branch}...")
         update_status("Unit Test Agent", 85, "[SIMULATED] Writing and executing code-level unit tests...")
         update_status("SW Test Agent", 95, "[SIMULATED] Generating E2E traceability black-box tests...")
         success = True
@@ -575,12 +582,51 @@ def invoke_orchestrator(mode, ticket_id=None):
         success = False
         error_msg = str(e)
 
+    # Step 6: Delivery — Traceability Gate & Pull Request Creation (G3 & G9)
+    if success and str(ticket_id).isdigit():
+        try:
+            scripts_dir = os.path.join(BASE_DIR, 'scripts')
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import github_sync
+
+            update_status("Orchestrator Delivery", 98, f"Validating traceability gate & opening PR from {feature_branch}...")
+            pr_title = (
+                f"feat(ticket-{ticket_id}): {selected_title}"
+                if selected_title
+                else f"feat(ticket-{ticket_id}): Automated Factory Delivery for Issue #{ticket_id}"
+            )
+            pr_result = github_sync.create_pull_request(
+                ticket_id=int(ticket_id),
+                title=pr_title,
+                head_branch=feature_branch,
+                enforce_traceability=True,
+                create_git_branch=False,
+            )
+            if not pr_result.get("success"):
+                success = False
+                error_msg = f"Traceability Gate rejected PR creation: {pr_result.get('reason', 'Validation failed')}"
+                pr_summary_line = f"REJECTED ({feature_branch})"
+                logger.error(error_msg)
+            else:
+                pr_summary_line = (
+                    f"{pr_result.get('head_branch')} -> {pr_result.get('base_branch')} "
+                    f"[{pr_result.get('status')}] ({pr_result.get('url')})"
+                )
+                logger.info(f"Pull Request Delivery Complete: {pr_summary_line}")
+        except Exception as pr_exc:
+            logger.warning(f"PR Delivery step encountered an error: {pr_exc}")
+            pr_summary_line = f"ERROR ({pr_exc})"
+
     # Clear the active run status when done, preserving last run telemetry for Dashboard visibility
     idle_payload = {
         "status": "idle",
         "last_mode": mode,
         "last_ticket": str(ticket_id),
         "last_ticket_title": selected_title,
+        "last_branch": feature_branch,
+        "last_pr_status": pr_result.get("status", "N/A"),
+        "last_pr_url": pr_result.get("url"),
         "last_result": "SUCCESS" if success else "FAILED",
         "prioritization_queue": queue_summary,
     }
@@ -594,6 +640,8 @@ def invoke_orchestrator(mode, ticket_id=None):
         print("Status: SUCCESS (Handoff Complete)")
         print(f"Trigger Mode: {mode.upper()}")
         print(f"Processed Ticket: {ticket_display}")
+        print(f"Feature Branch: {feature_branch}")
+        print(f"Pull Request: {pr_summary_line}")
         print(f"Errors: {error_msg}")
         print(f"Warnings: {warnings_msg}")
         print("Next Steps: Pipeline completed natively by Antigravity.")
@@ -601,9 +649,11 @@ def invoke_orchestrator(mode, ticket_id=None):
         print("Status: FAILED")
         print(f"Trigger Mode: {mode.upper()}")
         print(f"Processed Ticket: {ticket_display}")
+        print(f"Feature Branch: {feature_branch}")
+        print(f"Pull Request: {pr_summary_line}")
         print(f"Errors: {error_msg}")
         print("Warnings: Handoff to native IDE engine aborted.")
-        print("Next Steps: Install 'agy' CLI or run this script inside the Antigravity integrated terminal.")
+        print("Next Steps: Install 'agy' CLI or fix traceability validation errors.")
 
     print("--- END AGENT LOG STREAM ---\n")
 

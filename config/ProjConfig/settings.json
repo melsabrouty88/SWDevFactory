@@ -1,4 +1,6 @@
 {
+  "github_repo": "melsabrouty88/SWDevFactory",
+  "base_branch": "main",
   "workspace_root": "./workspace",
   "paths": {
     "requirements_csv": "./workspace/Requirements/requirements.csv",

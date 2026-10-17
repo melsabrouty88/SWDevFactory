@@ -62,11 +62,12 @@ with tab_home:
                 run_mode = (active_run.get('mode') or 'manual').upper()
                 raw_ticket = str(active_run.get('ticket', ''))
                 ticket_title = active_run.get('ticket_title', '')
+                branch_name = active_run.get('branch') or (f"factory/ticket-{raw_ticket}" if raw_ticket.isdigit() else "Pending...")
                 if raw_ticket.isdigit():
                     target_label = f"Ticket #{raw_ticket}" + (f" — {ticket_title}" if ticket_title else "")
                 else:
                     target_label = raw_ticket or "Auto-Prioritizing..."
-                st.write(f"**Mode:** `{run_mode}` | **Target:** {target_label}")
+                st.write(f"**Mode:** `{run_mode}` | **Target:** {target_label} | **Branch:** `{branch_name}`")
                 st.write(f"**Active Subagent:** {active_run.get('current_agent')}")
                 st.progress(active_run.get('progress', 0) / 100.0)
                 st.code(active_run.get('message'))
@@ -79,9 +80,14 @@ with tab_home:
                     last_t = active_run.get('last_ticket')
                     last_title = active_run.get('last_ticket_title') or ''
                     last_res = active_run.get('last_result', 'SUCCESS')
+                    last_branch = active_run.get('last_branch') or f"factory/ticket-{last_t}"
+                    last_pr_status = active_run.get('last_pr_status', 'N/A')
+                    last_pr_url = active_run.get('last_pr_url', '')
+                    pr_summary = f"`{last_pr_status}`" + (f" ({last_pr_url})" if last_pr_url else "")
                     st.caption(
                         f"**Last Run ({last_mode}):** Ticket #{last_t} "
-                        f"{f'({last_title}) ' if last_title else ''}— `{last_res}`"
+                        f"{f'({last_title}) ' if last_title else ''}— `{last_res}` | "
+                        f"**Branch:** `{last_branch}` | **PR Delivery:** {pr_summary}"
                     )
         except Exception:
             pass
@@ -92,6 +98,21 @@ with tab_home:
     if active_run.get('prioritization_queue'):
         with st.expander("📊 Latest Auto-Prioritization Queue Ranking", expanded=(active_run.get('status') == 'running')):
             st.dataframe(pd.DataFrame(active_run['prioritization_queue']), use_container_width=True)
+
+    # Display Pull Request Deliveries from logs/pull_requests.json if present
+    pr_manifest_path = os.path.join(settings['base_dir'], 'logs', 'pull_requests.json')
+    if os.path.exists(pr_manifest_path):
+        try:
+            with open(pr_manifest_path, 'r', encoding='utf-8') as f:
+                pr_records = json.load(f)
+            if isinstance(pr_records, list) and pr_records:
+                with st.expander("🔀 Pull Request Deliveries (`factory/ticket-<id>`)", expanded=False):
+                    display_cols = ["ticket_id", "head_branch", "base_branch", "status", "delivery_method", "pr_url", "created_at"]
+                    df_prs = pd.DataFrame(pr_records)
+                    avail_cols = [c for c in display_cols if c in df_prs.columns]
+                    st.dataframe(df_prs[avail_cols], use_container_width=True)
+        except Exception:
+            pass
     
     st.markdown("---")
     # Compute live KPI metrics from workspace CSVs

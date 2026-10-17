@@ -25,11 +25,14 @@ class TestPhase4Integration(unittest.TestCase):
         # Validator script path
         cls.validator_script = os.path.join(cls.base_dir, 'scripts', 'traceability_validator.py')
 
-        # Backup original CSVs
+        # Backup original CSVs and PR manifest
         if os.path.exists(cls.req_csv):
             shutil.copyfile(cls.req_csv, cls.req_csv + '.bak')
         if os.path.exists(cls.trace_csv):
             shutil.copyfile(cls.trace_csv, cls.trace_csv + '.bak')
+        cls.pr_manifest = os.path.join(cls.base_dir, 'logs', 'pull_requests.json')
+        if os.path.exists(cls.pr_manifest):
+            shutil.copyfile(cls.pr_manifest, cls.pr_manifest + '.bak')
 
         # Create mock physical files
         cls.arch_file = os.path.join(cls.arch_dir, 'req_p4_design.md')
@@ -77,11 +80,15 @@ class TestPhase4Integration(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        # Restore original CSVs
+        # Restore original CSVs and PR manifest
         if os.path.exists(cls.req_csv + '.bak'):
             shutil.move(cls.req_csv + '.bak', cls.req_csv)
         if os.path.exists(cls.trace_csv + '.bak'):
             shutil.move(cls.trace_csv + '.bak', cls.trace_csv)
+        if os.path.exists(cls.pr_manifest + '.bak'):
+            shutil.move(cls.pr_manifest + '.bak', cls.pr_manifest)
+        elif os.path.exists(cls.pr_manifest):
+            os.remove(cls.pr_manifest)
 
         # Cleanup generated physical files
         for f_path in [cls.arch_file, cls.code_file, cls.unit_file, cls.e2e_file]:
@@ -144,6 +151,68 @@ class TestPhase4Integration(unittest.TestCase):
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(updated_rows)
+
+    def test_pr_delivery_traceability_gate_pass(self):
+        """Verify G3: PR creation succeeds on factory/ticket-<id> when traceability gate passes."""
+        import sys
+        import json
+        scripts_dir = os.path.join(self.base_dir, 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import github_sync
+
+        self.assertEqual(github_sync.get_feature_branch_name(444), "factory/ticket-444")
+        pr_res = github_sync.create_pull_request(
+            ticket_id=444,
+            title="feat(ticket-444): Phase 4 Validation",
+            base_branch="main",
+            enforce_traceability_gate=True,
+        )
+        self.assertTrue(pr_res["success"])
+        self.assertEqual(pr_res["head_branch"], "factory/ticket-444")
+        self.assertEqual(pr_res["base_branch"], "main")
+        self.assertTrue(pr_res["traceability_verified"])
+        self.assertIn("REQ-P4", pr_res["body"])
+        self.assertTrue(os.path.exists(self.pr_manifest))
+        with open(self.pr_manifest, 'r', encoding='utf-8') as f:
+            records = json.load(f)
+        matching = [r for r in records if str(r.get("ticket_id")) == "444"]
+        self.assertTrue(len(matching) >= 1)
+        self.assertEqual(matching[0]["head_branch"], "factory/ticket-444")
+
+    def test_pr_delivery_traceability_gate_rejected(self):
+        """Verify G9: PR creation is strictly rejected when traceability_validator.py fails."""
+        import sys
+        scripts_dir = os.path.join(self.base_dir, 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import github_sync
+
+        # Corrupt state by removing E2E test file so traceability validator fails
+        os.remove(self.e2e_file)
+        try:
+            pr_res = github_sync.create_pull_request(
+                ticket_id=444,
+                title="feat(ticket-444): Should be rejected",
+                base_branch="main",
+                enforce_traceability_gate=True,
+            )
+            self.assertFalse(pr_res["success"])
+            self.assertEqual(pr_res["status"], "REJECTED")
+            self.assertFalse(pr_res["traceability_verified"])
+
+            # Verify CLI also exits with non-zero code when traceability gate fails
+            sync_script = os.path.join(self.base_dir, 'scripts', 'github_sync.py')
+            cli_res = subprocess.run(
+                ['python3', sync_script, '--ticket', '444', '--create-pr'],
+                capture_output=True,
+                text=True
+            )
+            self.assertNotEqual(cli_res.returncode, 0)
+            self.assertIn("Traceability Gate FAILED", cli_res.stderr)
+        finally:
+            with open(self.e2e_file, 'w') as f:
+                f.write("# Mock Content")
 
 if __name__ == '__main__':
     unittest.main()
