@@ -208,11 +208,6 @@ return Number.isFinite(num) && num >= 0.5 && num <= 3600;
 
 ---
 
-## 4. Proposed Functional Enhancements (after the fixes)
-1. **Human approval gate:** pause before PR creation, with an Approve/Reject button in the dashboard. Combine with the defect loop so a rejection re-runs the Coding Agent with the reviewer's notes.
-2. **Run history:** a `logs/runs/<run_id>/` folder per run (status, log, artifact diff, tokens), browsable and comparable in the dashboard.
-3. **CI mirror:** a GitHub Actions workflow that runs the traceability validator with tests on every factory PR, so the gate doesn't depend on your local machine.
-4. **Per-ticket budget:** stop a run when estimated cost or time exceeds a configurable limit set in `settings.json`.
-5. **Requirement change impact:** when a requirement row changes, use the matrix to mark its downstream architecture, code and tests as `Stale` and re-run only the affected agents.
-6. **Notifications:** Slack, email or a GitHub mention on `FAILED` runs or when clarification is needed.
-7. **Multi-repo support:** move `github_repo` and workspace settings into per-project configs, selectable in the dashboard.
+> [!NOTE]
+> **Proposed Functional Enhancements Moved to Roadmap:** Section 4 (*Proposed Functional Enhancements*) has been promoted to **Phase 6** in [ROADMAP.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/ROADMAP.md#L125-L135) as planned future work.
+

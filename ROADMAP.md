@@ -1,6 +1,6 @@
 # Implementation Roadmap
 
-This roadmap breaks down the development of the Multi-Agent Software Factory into 5 sequential phases.
+This roadmap breaks down the development of the Multi-Agent Software Factory into 6 sequential phases.
 
 ## Phase 1: Core Framework & Triggers
 **Goal:** Establish the foundational Orchestrator (with prioritization), configure existing MCP servers (GitHub, CSV), define CSV schemas, and setup manual trigger entry points.
@@ -121,3 +121,16 @@ This roadmap breaks down the development of the Multi-Agent Software Factory int
 │   │   └── App.tsx
 │   └── public/
 ```
+
+## Phase 6: Advanced Governance, Observability & Multi-Repo Scaling (Planned Enhancements)
+**Goal:** Extend the factory with human-in-the-loop approval gates, persistent run history, CI/CD verification, cost guardrails, change-impact analysis, and multi-repository support.
+
+**Engineering Tasks:**
+1. **Human Approval Gate:** Pause before PR creation with an Approve/Reject control in the Dashboard. Combine with the self-healing defect loop so a rejection re-runs the Coding Agent with the reviewer's feedback notes.
+2. **Run History & Audit Trail:** Persist a `logs/runs/<run_id>/` directory per pipeline execution (status, execution log, artifact diff, token consumption), browsable and comparable inside the Dashboard.
+3. **CI Mirror (GitHub Actions):** Add a GitHub Actions workflow that runs `scripts/traceability_validator.py` and the full test suite on every factory PR so the quality gate is enforced in CI independent of the local machine.
+4. **Per-Ticket Cost & Time Budget:** Stop a pipeline run automatically when estimated token cost or execution time exceeds a configurable threshold defined in `config/ProjConfig/settings.json`.
+5. **Requirement Change Impact Analysis:** When a requirement row in `requirements.csv` is modified, use `traceability_matrix.csv` to mark its downstream architecture, source code, and test artifacts as `Stale` and selectively re-run only the affected agents.
+6. **External Alerting & Notifications:** Dispatch Slack, email, or GitHub `@mention` notifications when a pipeline run ends in `FAILED` or when the Requirement Agent pauses for user clarification.
+7. **Multi-Repository Support:** Move `github_repo` and workspace paths into selectable per-project configuration profiles inside the Dashboard.
+
