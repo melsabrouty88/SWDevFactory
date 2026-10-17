@@ -51,14 +51,22 @@ with tab_home:
     # Live Active Run Tracking
     active_run_path = os.path.join(settings['base_dir'], 'logs', 'active_run.json')
     should_auto_refresh = False
+    active_run = {}
     
     if os.path.exists(active_run_path):
         try:
-            with open(active_run_path, 'r') as f:
+            with open(active_run_path, 'r', encoding='utf-8') as f:
                 active_run = json.load(f)
             if active_run.get('status') == 'running':
                 st.subheader("🏃‍♂️ Live Execution Tracking")
-                st.write(f"**Target:** Ticket #{active_run.get('ticket')}")
+                run_mode = (active_run.get('mode') or 'manual').upper()
+                raw_ticket = str(active_run.get('ticket', ''))
+                ticket_title = active_run.get('ticket_title', '')
+                if raw_ticket.isdigit():
+                    target_label = f"Ticket #{raw_ticket}" + (f" — {ticket_title}" if ticket_title else "")
+                else:
+                    target_label = raw_ticket or "Auto-Prioritizing..."
+                st.write(f"**Mode:** `{run_mode}` | **Target:** {target_label}")
                 st.write(f"**Active Subagent:** {active_run.get('current_agent')}")
                 st.progress(active_run.get('progress', 0) / 100.0)
                 st.code(active_run.get('message'))
@@ -66,19 +74,52 @@ with tab_home:
                 should_auto_refresh = True
             else:
                 st.success("All pipelines are currently idle. System is ready for the next job.")
-        except Exception as e:
+                if active_run.get('last_ticket'):
+                    last_mode = (active_run.get('last_mode') or 'manual').upper()
+                    last_t = active_run.get('last_ticket')
+                    last_title = active_run.get('last_ticket_title') or ''
+                    last_res = active_run.get('last_result', 'SUCCESS')
+                    st.caption(
+                        f"**Last Run ({last_mode}):** Ticket #{last_t} "
+                        f"{f'({last_title}) ' if last_title else ''}— `{last_res}`"
+                    )
+        except Exception:
             pass
     else:
         st.success("All pipelines are currently idle. System is ready for the next job.")
+
+    # If the most recent run (or active run) was an AUTO prioritization run, show the ranked queue
+    if active_run.get('prioritization_queue'):
+        with st.expander("📊 Latest Auto-Prioritization Queue Ranking", expanded=(active_run.get('status') == 'running')):
+            st.dataframe(pd.DataFrame(active_run['prioritization_queue']), use_container_width=True)
     
     st.markdown("---")
+    # Compute live KPI metrics from workspace CSVs
+    req_csv_home = os.path.join(settings['base_dir'], settings['paths']['requirements_csv'])
+    trace_csv_home = os.path.join(settings['base_dir'], settings['paths']['traceability_csv'])
+    pending_tickets_val = "--"
+    trace_health_val = "--"
+    try:
+        if os.path.exists(req_csv_home) and os.path.exists(trace_csv_home):
+            _df_r = pd.read_csv(req_csv_home)
+            _df_t = pd.read_csv(trace_csv_home)
+            _merged = pd.merge(_df_r, _df_t, on="req_id", how="left")
+            total_r = len(_merged)
+            passed_r = int((_merged['verification_status'] == 'Pass').sum()) if total_r > 0 else 0
+            trace_health_val = f"{int(round((passed_r / total_r) * 100))}%" if total_r > 0 else "0%"
+            # Count distinct github_issue_id that have any requirement not yet 'Tested'
+            incomplete_issues = _merged[_merged['status'] != 'Tested']['github_issue_id'].nunique()
+            pending_tickets_val = str(incomplete_issues)
+    except Exception:
+        pass
+
     col1, col2, col3 = st.columns(3)
     with col1:
         st.metric(label="Configured Subagents", value="5")
     with col2:
-        st.metric(label="Pending Tickets", value="--")
+        st.metric(label="Pending Tickets", value=pending_tickets_val)
     with col3:
-        st.metric(label="Traceability Health", value="--")
+        st.metric(label="Traceability Health", value=trace_health_val)
 
 with tab_job_control:
     st.header("⚙️ Job Control")
@@ -96,15 +137,16 @@ with tab_job_control:
         ticket_id = st.text_input("GitHub Issue ID", placeholder="e.g., 123")
         
         if st.button("🚀 Run Factory on Ticket"):
-            if ticket_id.strip():
+            if ticket_id.strip().isdigit():
                 trigger_script = os.path.join(settings['base_dir'], 'triggers', 'run_orchestrator.py')
                 try:
                     # Pre-emptively write the active_run.json to avoid a race condition
                     active_run_path = os.path.join(settings['base_dir'], 'logs', 'active_run.json')
                     os.makedirs(os.path.dirname(active_run_path), exist_ok=True)
-                    with open(active_run_path, 'w') as f:
+                    with open(active_run_path, 'w', encoding='utf-8') as f:
                         json.dump({
                             "status": "running",
+                            "mode": "manual",
                             "ticket": ticket_id.strip(),
                             "current_agent": "Orchestrator Booting",
                             "progress": 5,
@@ -113,19 +155,19 @@ with tab_job_control:
 
                     # Run in background so Streamlit can render live updates
                     log_file_path = os.path.join(settings['base_dir'], 'logs', 'last_run.log')
-                    with open(log_file_path, 'w') as f:
+                    with open(log_file_path, 'w', encoding='utf-8') as f:
                         subprocess.Popen(
                             ['python3', trigger_script, '--ticket', ticket_id.strip()],
                             stdout=f, stderr=subprocess.STDOUT
                         )
-                    st.session_state['manual_trigger_msg'] = f"Factory triggered for ticket #{ticket_id}! Switch to the Home tab to see Live Tracking."
+                    st.session_state['manual_trigger_msg'] = f"Factory triggered for ticket #{ticket_id.strip()}! Switch to the Home tab to see Live Tracking."
                     
                     # Force an immediate rerun to kick off the Home tab's auto-refresh loop
                     st.rerun()       
                 except Exception as e:
                     st.error(f"Execution failed: {str(e)}")
             else:
-                st.warning("Please enter a valid Ticket ID.")
+                st.warning("Please enter a valid numeric Ticket ID.")
                 
 
     with col_auto:
@@ -138,9 +180,10 @@ with tab_job_control:
             try:
                 active_run_path = os.path.join(settings['base_dir'], 'logs', 'active_run.json')
                 os.makedirs(os.path.dirname(active_run_path), exist_ok=True)
-                with open(active_run_path, 'w') as f:
+                with open(active_run_path, 'w', encoding='utf-8') as f:
                     json.dump({
                         "status": "running",
+                        "mode": "auto",
                         "ticket": "Auto-Prioritizing...",
                         "current_agent": "Orchestrator (Auto-Triage)",
                         "progress": 5,
@@ -148,7 +191,7 @@ with tab_job_control:
                     }, f)
 
                 log_file_path = os.path.join(settings['base_dir'], 'logs', 'last_run.log')
-                with open(log_file_path, 'w') as f:
+                with open(log_file_path, 'w', encoding='utf-8') as f:
                     subprocess.Popen(
                         ['python3', trigger_script, '--auto'],
                         stdout=f, stderr=subprocess.STDOUT
@@ -159,10 +202,68 @@ with tab_job_control:
                 st.error(f"Auto-Prioritization execution failed: {str(e)}")
 
         st.markdown("---")
-        schedule_interval = st.selectbox("Run frequency", ["Every 1 hour", "Every 4 hours", "Daily at midnight"])
-        if st.button("💾 Save Schedule"):
-            st.success(f"Schedule '{schedule_interval}' saved successfully! (Mocked)")
-            st.info("The Orchestrator will automatically pull the highest priority open ticket on this schedule.")
+        import sys as _sys
+        scripts_dir = os.path.join(settings['base_dir'], 'scripts')
+        if scripts_dir not in _sys.path:
+            _sys.path.insert(0, scripts_dir)
+        import scheduler as job_scheduler
+
+        schedule_cfg_path = os.path.join(settings['base_dir'], 'config', 'schedule.json')
+        current_sched = job_scheduler.load_schedule_config(config_path=schedule_cfg_path)
+        daemon_pid = job_scheduler.get_daemon_pid()
+
+        # If schedule is enabled in config, ensure background daemon is running
+        if current_sched.get("enabled") and not daemon_pid:
+            try:
+                daemon_pid = job_scheduler.start_scheduler_daemon(config_path=schedule_cfg_path)
+            except Exception:
+                daemon_pid = None
+
+        interval_options = list(job_scheduler.INTERVAL_OPTIONS.keys())
+        default_idx = (
+            interval_options.index(current_sched.get("interval_label"))
+            if current_sched.get("interval_label") in interval_options
+            else 1
+        )
+        schedule_interval = st.selectbox("Run frequency", interval_options, index=default_idx)
+
+        btn_col1, btn_col2 = st.columns(2)
+        with btn_col1:
+            if st.button("💾 Save Schedule"):
+                updated_sched = job_scheduler.configure_schedule(
+                    schedule_interval, enabled=True, config_path=schedule_cfg_path
+                )
+                daemon_pid = job_scheduler.start_scheduler_daemon(config_path=schedule_cfg_path)
+                st.success(
+                    f"Schedule '{schedule_interval}' saved to config/schedule.json and activated "
+                    f"(Daemon PID: {daemon_pid})!"
+                )
+                current_sched = updated_sched
+        with btn_col2:
+            if current_sched.get("enabled"):
+                if st.button("⏹️ Disable Schedule"):
+                    current_sched["enabled"] = False
+                    current_sched["next_run_at"] = None
+                    job_scheduler.save_schedule_config(current_sched, config_path=schedule_cfg_path)
+                    job_scheduler.stop_scheduler_daemon()
+                    daemon_pid = None
+                    st.info("Automated schedule disabled and background daemon stopped.")
+
+        # Render live schedule status summary
+        if current_sched.get("enabled"):
+            st.info(
+                f"**Status:** Active (PID: `{daemon_pid or 'starting'}`)  \n"
+                f"**Frequency:** `{current_sched.get('interval_label')}`  \n"
+                f"**Next Run (UTC):** `{current_sched.get('next_run_at')}`  \n"
+                f"**Last Run (UTC):** `{current_sched.get('last_run_at') or 'None yet'}` "
+                f"(`{current_sched.get('last_status', 'N/A')}` | Runs: `{current_sched.get('run_count', 0)}`)"
+            )
+        else:
+            st.caption(
+                f"Scheduler is currently **Disabled**. "
+                f"Last run: `{current_sched.get('last_run_at') or 'Never'}` "
+                f"(`{current_sched.get('last_status', 'Never run')}`)."
+            )
 
 with tab_traceability:
     st.header("🔗 Bidirectional Traceability Matrix")

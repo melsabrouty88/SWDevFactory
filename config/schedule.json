@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "interval_label": "Every 1 hour",
+  "interval_seconds": 3600,
+  "updated_at": null,
+  "last_run_at": null,
+  "next_run_at": null,
+  "last_status": "Never run",
+  "run_count": 0
+}

@@ -97,6 +97,13 @@ def load_environment():
 
             if pat == "YOUR_GITHUB_PAT" or not pat:
                 logger.error("GITHUB_PERSONAL_ACCESS_TOKEN is missing or not updated in config/mcp_servers.json.")
+                status_path = os.path.join(BASE_DIR, 'logs', 'active_run.json')
+                try:
+                    os.makedirs(os.path.dirname(status_path), exist_ok=True)
+                    with open(status_path, 'w', encoding='utf-8') as sf:
+                        json.dump({"status": "idle", "last_error": "Missing GitHub credentials."}, sf)
+                except Exception:
+                    pass
                 print("\nExecution Summary:")
                 print("Status: FAILED")
                 print("Processed Ticket: None")
@@ -457,17 +464,42 @@ def invoke_orchestrator(mode, ticket_id=None):
         f"#{ticket_id} ({selected_title})" if selected_title else f"#{ticket_id}"
     )
 
+    queue_summary = [
+        {
+            "rank": idx + 1,
+            "number": item["number"],
+            "title": item["title"],
+            "score": item["score"],
+            "status": "COMPLETED" if item["is_complete"] else "ACTIONABLE",
+            "reasons": ", ".join(item["reasons"]),
+        }
+        for idx, item in enumerate(ranked_queue)
+    ]
+
+    # If running in manual mode, preserve any previously saved prioritization_queue so auto telemetry isn't lost
+    if mode == "manual" and not queue_summary and os.path.exists(status_path):
+        try:
+            with open(status_path, 'r', encoding='utf-8') as f:
+                prev_state = json.load(f)
+                queue_summary = prev_state.get("prioritization_queue", [])
+        except Exception:
+            pass
+
     def update_status(agent_name, progress, message):
         state = {
             "status": "running",
             "mode": mode,
             "ticket": str(ticket_id),
+            "ticket_title": selected_title,
             "current_agent": agent_name,
             "progress": progress,
             "message": message,
+            "prioritization_queue": queue_summary,
         }
-        with open(status_path, 'w', encoding='utf-8') as f:
+        tmp_path = f"{status_path}.tmp"
+        with open(tmp_path, 'w', encoding='utf-8') as f:
             json.dump(state, f)
+        os.replace(tmp_path, status_path)
         print(f"[INFO] {message}")
 
     print("\n--- BEGIN AGENT LOG STREAM ---")
@@ -543,9 +575,19 @@ def invoke_orchestrator(mode, ticket_id=None):
         success = False
         error_msg = str(e)
 
-    # Clear the active run status when done
-    with open(status_path, 'w', encoding='utf-8') as f:
-        json.dump({"status": "idle"}, f)
+    # Clear the active run status when done, preserving last run telemetry for Dashboard visibility
+    idle_payload = {
+        "status": "idle",
+        "last_mode": mode,
+        "last_ticket": str(ticket_id),
+        "last_ticket_title": selected_title,
+        "last_result": "SUCCESS" if success else "FAILED",
+        "prioritization_queue": queue_summary,
+    }
+    tmp_path = f"{status_path}.tmp"
+    with open(tmp_path, 'w', encoding='utf-8') as f:
+        json.dump(idle_payload, f)
+    os.replace(tmp_path, status_path)
 
     print("\nExecution Summary:")
     if success:
