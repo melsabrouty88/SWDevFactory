@@ -3,7 +3,7 @@ import os
 import sys
 import csv
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 def load_settings(base_dir):
     settings_path = os.path.join(base_dir, 'config', 'ProjConfig', 'settings.json')
@@ -13,7 +13,7 @@ def load_settings(base_dir):
 def generate_markdown_report(reqs, traces, output_path):
     with open(output_path, 'w') as f:
         f.write("# Project Traceability Report\n\n")
-        f.write(f"**Generated:** {datetime.utcnow().strftime('%Y-%m-%d %H:%M:%S')} UTC\n\n")
+        f.write(f"**Generated:** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC\n\n")
         
         # Summary Metrics
         total_reqs = len(reqs)

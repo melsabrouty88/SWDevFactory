@@ -89,6 +89,25 @@ def compute_next_run_iso(interval_label, interval_seconds, now=None):
     return (now + timedelta(seconds=seconds)).isoformat()
 
 
+def _resolve_scheduler_log_path(config_path=SCHEDULE_CONFIG_PATH):
+    """Returns SCHEDULER_LOG_PATH for default config, or a sibling scheduler.log for test configs."""
+    if os.path.abspath(config_path) == os.path.abspath(SCHEDULE_CONFIG_PATH):
+        return SCHEDULER_LOG_PATH
+    return os.path.join(os.path.dirname(os.path.abspath(config_path)), "scheduler.log")
+
+
+def log_scheduler_event(message, level="INFO", config_path=SCHEDULE_CONFIG_PATH):
+    """Appends a timestamped event line to `logs/scheduler.log`."""
+    log_path = _resolve_scheduler_log_path(config_path=config_path)
+    try:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(f"[{ts}] [{level}] {message}\n")
+    except Exception:
+        pass
+
+
 def configure_schedule(interval_label, enabled=True, config_path=SCHEDULE_CONFIG_PATH):
     """Updates and persists the schedule configuration."""
     if interval_label not in INTERVAL_OPTIONS:
@@ -104,7 +123,13 @@ def configure_schedule(interval_label, enabled=True, config_path=SCHEDULE_CONFIG
     cfg["updated_at"] = now.isoformat()
     cfg["next_run_at"] = compute_next_run_iso(interval_label, interval_seconds, now=now) if enabled else None
 
-    return save_schedule_config(cfg, config_path=config_path)
+    saved = save_schedule_config(cfg, config_path=config_path)
+    log_scheduler_event(
+        f"Schedule configured: interval='{interval_label}' ({interval_seconds}s), enabled={bool(enabled)}, next_run_at={saved['next_run_at']}",
+        level="INFO",
+        config_path=config_path,
+    )
+    return saved
 
 
 def is_pid_alive(pid):
@@ -206,13 +231,17 @@ def execute_scheduled_run(config_path=SCHEDULE_CONFIG_PATH, trigger_script=TRIGG
     now = datetime.now(timezone.utc)
 
     if is_pipeline_busy():
-        logger.info("Pipeline is currently busy (e.g. Manual Run in progress); deferring scheduled Auto Run by 30s.")
+        msg = "Pipeline is currently busy (e.g. Manual Run in progress); deferring scheduled Auto Run by 30s."
+        logger.info(msg)
+        log_scheduler_event(msg, level="WARNING", config_path=config_path)
         cfg["last_status"] = "Deferred (waiting for active Manual run to finish)"
         cfg["next_run_at"] = (now + timedelta(seconds=30)).isoformat()
         save_schedule_config(cfg, config_path=config_path)
         return False
 
-    logger.info(f"Executing scheduled auto-triage run ({cfg['interval_label']})...")
+    start_msg = f"Executing scheduled auto-triage run ({cfg['interval_label']})..."
+    logger.info(start_msg)
+    log_scheduler_event(start_msg, level="INFO", config_path=config_path)
     os.makedirs(os.path.dirname(LAST_RUN_LOG_PATH), exist_ok=True)
 
     try:
@@ -230,10 +259,14 @@ def execute_scheduled_run(config_path=SCHEDULE_CONFIG_PATH, trigger_script=TRIGG
         cfg["run_count"] = int(cfg.get("run_count", 0)) + 1
         if result.returncode == 0:
             cfg["last_status"] = "SUCCESS"
-            logger.info("Scheduled auto-triage run completed successfully.")
+            done_msg = f"Scheduled auto-triage run #{cfg['run_count']} completed successfully."
+            logger.info(done_msg)
+            log_scheduler_event(done_msg, level="INFO", config_path=config_path)
         else:
             cfg["last_status"] = f"FAILED (exit code {result.returncode})"
-            logger.warning(f"Scheduled auto-triage run failed with exit code {result.returncode}.")
+            fail_msg = f"Scheduled auto-triage run #{cfg['run_count']} failed with exit code {result.returncode}."
+            logger.warning(fail_msg)
+            log_scheduler_event(fail_msg, level="ERROR", config_path=config_path)
         if cfg.get("enabled"):
             cfg["next_run_at"] = compute_next_run_iso(cfg["interval_label"], cfg["interval_seconds"], now=finish_now)
         save_schedule_config(cfg, config_path=config_path)
@@ -246,7 +279,9 @@ def execute_scheduled_run(config_path=SCHEDULE_CONFIG_PATH, trigger_script=TRIGG
         if cfg.get("enabled"):
             cfg["next_run_at"] = compute_next_run_iso(cfg["interval_label"], cfg["interval_seconds"], now=finish_now)
         save_schedule_config(cfg, config_path=config_path)
-        logger.error(f"Scheduled auto-triage execution raised exception: {e}")
+        err_msg = f"Scheduled auto-triage execution raised exception: {e}"
+        logger.error(err_msg)
+        log_scheduler_event(err_msg, level="ERROR", config_path=config_path)
         return False
 
 

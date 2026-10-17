@@ -3,7 +3,7 @@
 **Scope:** [README.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/README.md) and [ROADMAP.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/ROADMAP.md), compared against `triggers/`, `dashboard/`, `scripts/`, `config/`, `.agents/`, `agents/`, `workspace/` and `tests/`.
 
 **What I ran:**
-- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 27 tests, 27 passing (0 failures)**.
+- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 28 tests, 28 passing (0 failures)**.
 - **Generated unit tests** (`node workspace/Tests/Unit/*.test.js`): all pass (**30/30 passing**).
 - **Cypress / E2E tests:** Originally not runnable via `npm test`; **Update (2026-10-17): `workspace/package.json` configured with `npm test` (`test:unit` + `test:e2e`), 12/12 E2E black-box tests passing**.
 
@@ -20,6 +20,7 @@
 | **G1** | Spec Gap | **Auto mode / ticket prioritization** | ✅ **RESOLVED** | Implemented 3-tier open issue discovery (GitHub REST API → `gh` CLI → offline CSV fallback) and deterministic scoring engine (`score_issue`, `prioritize_open_issues`) in `triggers/run_orchestrator.py`. Connected to Dashboard UI with live queue ranking table. |
 | **G2** | Spec Gap | **Job Scheduler** | ✅ **RESOLVED** | Created `scripts/scheduler.py` with atomic state persistence in `config/schedule.json`, background daemon management (`logs/scheduler.pid`), smart 30s deferral when manual runs are active, and live controls in `dashboard/app.py`. |
 | **G3** | Spec Gap | **Delivery: open a PR on `factory/ticket-<id>`** | ✅ **RESOLVED** | Implemented `ensure_feature_branch` (`factory/ticket-<id>`) and `create_pull_request()` in `scripts/github_sync.py` (GitHub REST API → `gh pr create` → `logs/pull_requests.json` manifest fallback), integrated as Step 6 in `triggers/run_orchestrator.py`, updated Orchestrator agent instructions, and added PR delivery table to `dashboard/app.py`. |
+| **G4** | Spec Gap | **System Logs & Execution Summary UI** | ✅ **RESOLVED** | Restored the `📋 System Logs` tab in `dashboard/app.py` and created `scripts/log_parser.py` to parse `Execution Summary` blocks into metric cards, highlight `[ERROR]` and `[WARNING]`/`[WARN]` lines, filter log streams, and render `logs/last_run.log`, `logs/scheduler.log`, and `logs/github_sync_errors.log`. |
 | **G6** | Spec Gap | **Home page metrics (`Pending Tickets`, `Traceability Health`)** | ✅ **RESOLVED** | Resolved during G1/Dashboard consistency review: Home tab KPI cards now dynamically compute `Pending Tickets` and `Traceability Health %` from `requirements.csv` and `traceability_matrix.csv`. |
 | **G9** | Spec Gap | **Traceability Gate enforces PR rejection on failure** | ✅ **RESOLVED** | `verify_traceability_gate()` in `scripts/github_sync.py` runs `scripts/traceability_validator.py` before any PR creation and strictly rejects PR delivery (`status: "REJECTED"`, exit code `1`) if traceability validation fails. |
 | **G10** | Spec Gap | **Test runner scripts in `workspace/package.json`** | ✅ **RESOLVED** | Updated `workspace/package.json` with `test:unit`, `test:e2e`, and `test` scripts executing all 30 unit tests and 12 E2E black-box tests (`npm test`). |
@@ -32,8 +33,9 @@
 | **R9** | Medium Risk | **Unified PAT resolution across `run_orchestrator.py` & `github_sync.py`** | ✅ **RESOLVED** | Both `triggers/run_orchestrator.py` and `scripts/github_sync.py` now resolve `GITHUB_PERSONAL_ACCESS_TOKEN` consistently from environment variables first, falling back to `config/mcp_servers.json` and `config/mcp_config.json`. |
 | **R10** | Medium Risk | **GitHub sync retry tuning & configurable repository** | ✅ **RESOLVED** | Updated `scripts/github_sync.py` to read `github_repo` and `base_branch` from `config/ProjConfig/settings.json`, abort immediately on `4xx` HTTP errors (except `429`), and use exponential backoff (`2 ** attempt`). |
 | **R12** | Medium Risk | **Dashboard ticket ID validation & Python executable** | ✅ **RESOLVED** | Enforced `ticket_id.strip().isdigit()` in `dashboard/app.py` and `sys.executable` in `scripts/scheduler.py`. |
-| **R14** | Medium Risk | **Framework unit test failures (4 of 22 failing)** | ✅ **RESOLVED** | Fixed all 4 failing tests and added 5 new integration/unit tests covering G1 prioritization, G2 scheduler persistence, Manual+Auto coexistence, G3 PR delivery, and G9 traceability gate rejection (**27/27 passing**). |
+| **R14** | Medium Risk | **Framework unit test failures (4 of 22 failing)** | ✅ **RESOLVED** | Fixed all 4 failing tests and added 6 new integration/unit tests covering G1 prioritization, G2 scheduler persistence, Manual+Auto coexistence, G3 PR delivery, G9 traceability gate rejection, and G4 log parsing (**28/28 passing**). |
 | **R17** | Low Risk | **`.gitignore` coverage** | ✅ **RESOLVED** | Expanded `.gitignore` with Python, log, OS, PR manifest, scheduler PID, and secret file patterns. |
+| **R18** | Low Risk | **Deprecated calls (`datetime.utcnow()`, `use_container_width`)** | ✅ **RESOLVED** | Replaced `datetime.utcnow()` with `datetime.now(timezone.utc)` in `scripts/report_generator.py` and replaced `use_container_width=True` with `width="stretch"` across `dashboard/app.py`. |
 
 ---
 
@@ -44,7 +46,7 @@
 | G1 | **Auto mode / ticket prioritization**: README Workflow §1, ROADMAP P1 | *(Originally: `--auto` sent the prompt "process ticket #101".)* **Fixed:** `prioritize_open_issues()` in [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py) fetches open issues, scores them by CSV completion state, label weights, keywords, and age, and delegates the top-ranked ticket with a fallback queue. | ✅ **Resolved** |
 | G2 | **Job Scheduler**: README Core Features, ROADMAP P5 | *(Originally: "Save Schedule" only showed "(Mocked)".)* **Fixed:** [scripts/scheduler.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/scheduler.py) persists schedules to [config/schedule.json](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/config/schedule.json), runs a background daemon (`logs/scheduler.pid`), and integrates with [dashboard/app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py). | ✅ **Resolved** |
 | G3 | **Delivery: open a PR via GitHub MCP**: README Workflow §6 | *(Originally: Agents committed straight to `main` with no PR.)* **Fixed:** Orchestrator targets `factory/ticket-<id>` and invokes `create_pull_request()` in [scripts/github_sync.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/github_sync.py) (Step 6 in [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py)), opening a PR via GitHub REST API / `gh pr create` or persisting the PR manifest in `logs/pull_requests.json` with Dashboard visibility. | ✅ **Resolved** |
-| G4 | **System Logs / execution-log view with error and warning summaries**: README "Inside the Dashboard", ROADMAP P5 | The tab is commented out. `logs/last_run.log` is written but never shown in the UI. | Removed |
+| G4 | **System Logs / execution-log view with error and warning summaries**: README "Inside the Dashboard", ROADMAP P5 | *(Originally: The tab was commented out; `logs/last_run.log` was never shown in the UI.)* **Fixed:** Restored `📋 System Logs` tab in [dashboard/app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py) powered by [scripts/log_parser.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/log_parser.py), rendering `Execution Summary` metric cards, `[ERROR]` and `[WARNING]`/`[WARN]` callout banners, line-level filtering, and sub-tabs for `logs/last_run.log`, `logs/scheduler.log`, and `logs/github_sync_errors.log`. | ✅ **Resolved** |
 | G5 | **Live agent state monitor**: ROADMAP P5 | Progress after a CLI handoff is a **hard-coded timer** (2 s per stage) that doesn't reflect any real agent activity ([run_orchestrator.py#L194-L211](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py#L194-L211)). *(Update: Enriched `active_run.json` with `mode`, `ticket_title`, `branch`, `last_pr_status`, and `prioritization_queue` telemetry).* | Partial |
 | G6 | **Home page metrics** | *(Originally: "Pending Tickets" and "Traceability Health" always showed `--`.)* **Fixed:** Home tab in [app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py#L88-L114) now dynamically computes `Pending Tickets` and `Traceability Health %` from `requirements.csv` and `traceability_matrix.csv`. | ✅ **Resolved** |
 | G7 | **Traceability visualization (Sankey or interactive table)**: ROADMAP P5 | A plain table. The `unit_test_files` and `sw_test_case_id` columns are hidden, so the view stops at the code. | Partial |
@@ -87,7 +89,7 @@
 | R11 | **Validator robustness.** Duplicate `req_id` rows silently overwrite each other. A missing column raises `KeyError`. No encoding is specified. Absolute paths and `../` paths are accepted, so a reference can point outside the workspace. | `traceability_validator.py` | Open |
 | R12 | **Dashboard starts the trigger with the wrong Python.** It runs `python3` from `PATH` instead of `sys.executable`, so the trigger may run outside the venv. The ticket ID isn't checked to be numeric before launch, which leads straight to R4. | [app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py), `scripts/scheduler.py` | ✅ **Resolved** (`ticket_id.strip().isdigit()` enforced; `scheduler.py` uses `sys.executable`) |
 | R13 | **Unpinned dependencies** (`streamlit>=1.65`) are what broke Altair. `pandas` is listed twice. | `requirements.txt` | Open |
-| R14 | **Framework tests out of sync with the code:** 4 of 22 fail (MCP `csv` key, Popen vs run, and two trigger tests that would launch the real `agy`). | `tests/test_phase1.py`, `test_phase4.py`, `test_phase5.py` | ✅ **Resolved** (**27/27 passing**) |
+| R14 | **Framework tests out of sync with the code:** 4 of 22 fail (MCP `csv` key, Popen vs run, and two trigger tests that would launch the real `agy`). | `tests/test_phase1.py`, `test_phase4.py`, `test_phase5.py` | ✅ **Resolved** (**28/28 passing**) |
 
 ### Low
 | ID | Finding | Location | Status |
@@ -95,7 +97,7 @@
 | R15 | **Validation and parsing disagree.** `validateInterval` uses `Number()` while the code then uses `parseFloat()`. For `"0x10"`, validation passes (16) but the parsed value is 0, so `start(0)` fails without any message. Tiny values like `1e-9` are accepted and produce a busy-loop timer. | [app.js#L305-L360](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/workspace/Code/app.js#L305-L360) | Open |
 | R16 | **Fragile prompt quoting.** The `echo "…" \| agy` shell pipe only escapes `"`. It's safe today because the ticket ID is an int, but it breaks as soon as free text goes into the prompt. | `run_orchestrator.py` | Open |
 | R17 | **Stray files committed:** `__pycache__` in `workspace/Code`, `test_st.py` and `.DS_Store`. `.gitignore` covers only one file. | repo root, `.gitignore` | ✅ **Resolved** (`.gitignore` updated with full exclusion list) |
-| R18 | **Deprecated calls:** `datetime.utcnow()` and `use_container_width`. | `report_generator.py`, `app.py` | Open |
+| R18 | **Deprecated calls:** `datetime.utcnow()` and `use_container_width`. | `report_generator.py`, `app.py` | ✅ **Resolved** (`datetime.now(timezone.utc)` and `width="stretch"` adopted) |
 
 ---
 
@@ -190,7 +192,7 @@ Read the owner and repository name from `settings.json` (`"github_repo": "owner/
 
 ### F8: Housekeeping (R13–R15, R17, G15, G17) — ✅ *Framework tests (R14) & E2E test script (G10) Completed*
 - **Dependencies:** pin them in `requirements.txt`, e.g. `streamlit==1.x.y`, `altair==5.4.*`, `typing_extensions<4.16`. Then re-enable the bar chart.
-- **Framework tests:** fix the 4 failures, and mock `agy` in the trigger tests so they never start a real agent. *(Completed: 27/27 passing).*
+- **Framework tests:** fix the 4 failures, and mock `agy` in the trigger tests so they never start a real agent. *(Completed: 28/28 passing).*
 - **Workspace folders:** merge `workspace/Test` into `workspace/Tests` and update `settings.json`.
 - **Agent definitions:** keep `.agents/skills/*/SKILL.md` as the single source and delete `agents/*.md`, or generate one copy from the other.
 - **Interval input (`app.js`):** use the same parser for validation and use, and set a minimum interval:
@@ -206,7 +208,7 @@ return Number.isFinite(num) && num >= 0.5 && num <= 3600;
 | Auto mode (G1) | Send `user_instruction` (with no ticket number) to `agy` in `--auto` mode. Optionally pre-rank tickets in Python via `gh issue list --json number,labels,createdAt`. | ✅ **Completed** (`prioritize_open_issues` + Dashboard queue table) |
 | Scheduler (G2) | Save the schedule to `config/schedule.json`. Have a small `scripts/scheduler.py` daemon (APScheduler), or a cron/launchd entry, run `run_orchestrator.py --auto`. | ✅ **Completed** (`scripts/scheduler.py` + `config/schedule.json` + UI controls) |
 | PR delivery (G3) | Have the orchestrator create a `factory/ticket-<id>` branch and open the PR with `gh pr create`, but only after the validator returns exit 0. | ✅ **Completed** (`github_sync.create_pull_request` + `run_orchestrator.py` Step 6 + Dashboard PR table) |
-| Logs tab (G4) | Restore the tab. Show `last_run.log`, highlight lines containing `[ERROR]` or `[WARN]`, and parse the `Execution Summary` block into metric cards. | Open |
+| Logs tab (G4) | Restore the tab. Show `last_run.log`, highlight lines containing `[ERROR]` or `[WARN]`, and parse the `Execution Summary` block into metric cards. | ✅ **Completed** (`scripts/log_parser.py` + `tab_logs` in `dashboard/app.py`) |
 | Home metrics (G6) | Pending tickets: count requirement rows not yet `Pass`. Traceability health: the validator's pass ratio. Subagents: count `.agents/skills/*`. | ✅ **Completed** (Dynamic CSV calculation on Home tab) |
 | Traceability view (G7) | Show all columns, plus a Sankey chart (`plotly`) for Requirement → Architecture → Code → Unit → E2E. | Open |
 | Token metering (G13) | Record real usage from the CLI or API response (if `agy` provides it) rather than agent estimates. Otherwise label the numbers as estimates in the UI. | Open |

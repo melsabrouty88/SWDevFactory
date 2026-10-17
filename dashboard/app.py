@@ -35,13 +35,12 @@ if not settings:
     st.stop()
 
 # Define core views using Streamlit Tabs
-# tab_home, tab_job_control, tab_traceability, tab_analytics, tab_logs = st.tabs([
-tab_home, tab_job_control, tab_traceability, tab_analytics = st.tabs([
+tab_home, tab_job_control, tab_traceability, tab_analytics, tab_logs = st.tabs([
     "🏠 Home", 
     "⚙️ Job Control", 
     "🔗 Traceability Matrix", 
-    "💰 Token Analytics"
-    # "📋 System Logs"
+    "💰 Token Analytics",
+    "📋 System Logs"
 ])
 
 with tab_home:
@@ -97,7 +96,7 @@ with tab_home:
     # If the most recent run (or active run) was an AUTO prioritization run, show the ranked queue
     if active_run.get('prioritization_queue'):
         with st.expander("📊 Latest Auto-Prioritization Queue Ranking", expanded=(active_run.get('status') == 'running')):
-            st.dataframe(pd.DataFrame(active_run['prioritization_queue']), use_container_width=True)
+            st.dataframe(pd.DataFrame(active_run['prioritization_queue']), width="stretch")
 
     # Display Pull Request Deliveries from logs/pull_requests.json if present
     pr_manifest_path = os.path.join(settings['base_dir'], 'logs', 'pull_requests.json')
@@ -110,7 +109,7 @@ with tab_home:
                     display_cols = ["ticket_id", "head_branch", "base_branch", "status", "delivery_method", "pr_url", "created_at"]
                     df_prs = pd.DataFrame(pr_records)
                     avail_cols = [c for c in display_cols if c in df_prs.columns]
-                    st.dataframe(df_prs[avail_cols], use_container_width=True)
+                    st.dataframe(df_prs[avail_cols], width="stretch")
         except Exception:
             pass
     
@@ -304,7 +303,7 @@ with tab_traceability:
             # Display interactive dataframe
             st.dataframe(
                 df_merged[['req_id', 'title', 'status', 'architecture_doc_ref', 'source_code_files', 'verification_status']], 
-                use_container_width=True
+                width="stretch"
             )
             
             # Traceability Engine Validator Trigger
@@ -356,37 +355,132 @@ with tab_analytics:
             # (Note: st.bar_chart is disabled here due to a known Altair/typing_extensions TypedDictMeta bug)
             # st.bar_chart(data=df_grouped, x='subagent_name', y='estimated_cost')
             
-            st.dataframe(df_grouped, use_container_width=True)
+            st.dataframe(df_grouped, width="stretch")
             
             st.subheader("Raw Token Logs")
-            st.dataframe(df_tokens, use_container_width=True)
+            st.dataframe(df_tokens, width="stretch")
             
         except Exception as e:
             st.error(f"Error parsing token usage logs: {str(e)}")
     else:
         st.info("No token usage data found yet. Trigger a workflow to generate token logs.")
 
-# --- Hidden System Logs Tab ---
-# (Temporarily commented out for maintenance)
-# with tab_logs:
-#     st.header("📋 Agent State & Log Monitor")
-#     st.markdown("Monitor the raw execution logs, GitHub sync fallbacks, and agent activity.")
-#     
-#     log_file_path = os.path.join(settings['base_dir'], 'logs', 'github_sync_errors.log')
-#     
-#     if os.path.exists(log_file_path):
-#         with open(log_file_path, 'r') as f:
-#             logs = f.read()
-#         if logs.strip():
-#             st.error("GitHub Sync Fallbacks Detected!")
-#             st.code(logs)
-#             if st.button("Clear Error Logs"):
-#                 open(log_file_path, 'w').close()
-#                 st.rerun()
-#         else:
-#             st.success("No GitHub sync errors detected. All systems healthy.")
-#     else:
-#         st.info("Log file not found. System hasn't generated errors yet.")
+with tab_logs:
+    st.header("📋 Agent State & Log Monitor")
+    st.markdown("Monitor pipeline execution summaries, error and warning diagnostics, scheduled job history, and GitHub sync fallbacks.")
+
+    import sys as _sys_logs
+    _scripts_dir_logs = os.path.join(settings['base_dir'], 'scripts')
+    if _scripts_dir_logs not in _sys_logs.path:
+        _sys_logs.path.insert(0, _scripts_dir_logs)
+    import log_parser
+
+    last_run_log_path = os.path.join(settings['base_dir'], 'logs', 'last_run.log')
+    scheduler_log_path = os.path.join(settings['base_dir'], 'logs', 'scheduler.log')
+    log_file_path = os.path.join(settings['base_dir'], 'logs', 'github_sync_errors.log')
+
+    last_run_raw = log_parser.read_log_file(last_run_log_path)
+    last_run_analysis = log_parser.analyze_log_content(last_run_raw)
+    exec_summary = last_run_analysis["summary"]
+
+    # 1. Execution Summary Metric Cards (parsed from logs/last_run.log)
+    st.subheader("Latest Execution Summary")
+    if exec_summary.get("has_summary"):
+        s_col1, s_col2, s_col3, s_col4 = st.columns(4)
+        status_label = exec_summary.get("status", "N/A").split("(")[0].strip()
+        s_col1.metric("Run Status", status_label, border=True)
+        s_col2.metric("Trigger Mode", exec_summary.get("trigger_mode", "N/A"), border=True)
+        s_col3.metric("Feature Branch", exec_summary.get("feature_branch", "N/A"), border=True)
+        s_col4.metric(
+            "Diagnostics",
+            f"{last_run_analysis['error_count']} Err / {last_run_analysis['warning_count']} Warn",
+            border=True,
+        )
+
+        with st.container(border=True):
+            st.markdown(
+                f"**Processed Ticket:** {exec_summary.get('processed_ticket', 'N/A')}  \n"
+                f"**Pull Request:** `{exec_summary.get('pull_request', 'N/A')}`  \n"
+                f"**Next Steps:** {exec_summary.get('next_steps', 'N/A')}"
+            )
+    else:
+        st.info("No structured `Execution Summary` found in `logs/last_run.log` yet. Trigger a manual or auto run to populate metrics.")
+
+    # 2. Error & Warning Diagnostic Highlights
+    if last_run_analysis["error_count"] > 0:
+        st.error(f"🚨 {last_run_analysis['error_count']} Error(s) Detected in Latest Pipeline Run")
+        st.code("\n".join(last_run_analysis["error_lines"]), language="log")
+    if last_run_analysis["warning_count"] > 0:
+        st.warning(f"⚠️ {last_run_analysis['warning_count']} Warning(s) / Fallback(s) Detected in Latest Pipeline Run")
+        st.code("\n".join(last_run_analysis["warning_lines"]), language="log")
+    if last_run_raw.strip() and last_run_analysis["error_count"] == 0 and last_run_analysis["warning_count"] == 0:
+        st.success("Zero errors or warnings detected in the latest pipeline execution log.")
+
+    st.markdown("---")
+
+    # 3. Detailed Log Streams: Pipeline (last_run.log), Scheduler (scheduler.log), GitHub Sync (github_sync_errors.log)
+    log_subtab_pipeline, log_subtab_scheduler, log_subtab_github = st.tabs([
+        "🚀 Pipeline Log (`last_run.log`)",
+        "⏰ Scheduler Log (`scheduler.log`)",
+        "🔄 GitHub Sync Fallbacks (`github_sync_errors.log`)",
+    ])
+
+    with log_subtab_pipeline:
+        filter_mode = st.segmented_control(
+            "Filter log lines",
+            options=["All Lines", "Errors & Warnings Only", "Errors Only"],
+            default="All Lines",
+            key="last_run_filter_mode",
+        ) or "All Lines"
+
+        if last_run_raw.strip():
+            filtered_output = log_parser.filter_log_lines(last_run_raw, filter_mode=filter_mode)
+            if filtered_output.strip():
+                st.code(filtered_output, language="log")
+            else:
+                st.info(f"No lines matching filter `{filter_mode}`.")
+            if st.button("🗑️ Clear Pipeline Log", key="clear_last_run_log"):
+                open(last_run_log_path, 'w', encoding='utf-8').close()
+                st.rerun()
+        else:
+            st.info("`logs/last_run.log` is empty or has not been generated yet.")
+
+    with log_subtab_scheduler:
+        scheduler_raw = log_parser.read_log_file(scheduler_log_path)
+        sched_analysis = log_parser.analyze_log_content(scheduler_raw)
+        if scheduler_raw.strip():
+            st.caption(
+                f"**Total Entries:** `{sched_analysis['total_lines']}` | "
+                f"**Errors:** `{sched_analysis['error_count']}` | "
+                f"**Warnings/Deferrals:** `{sched_analysis['warning_count']}`"
+            )
+            if sched_analysis["error_count"] > 0:
+                st.error("Scheduler Errors Detected:")
+                st.code("\n".join(sched_analysis["error_lines"]), language="log")
+            if sched_analysis["warning_count"] > 0:
+                st.warning("Scheduler Warnings / Deferrals:")
+                st.code("\n".join(sched_analysis["warning_lines"]), language="log")
+            st.code(scheduler_raw, language="log")
+            if st.button("🗑️ Clear Scheduler Log", key="clear_scheduler_log"):
+                open(scheduler_log_path, 'w', encoding='utf-8').close()
+                st.rerun()
+        else:
+            st.info("`logs/scheduler.log` has no entries yet. Save or run a schedule in the Job Control tab to generate scheduler logs.")
+
+    with log_subtab_github:
+        if os.path.exists(log_file_path):
+            with open(log_file_path, 'r', encoding='utf-8', errors='replace') as f:
+                logs = f.read()
+            if logs.strip():
+                st.error("GitHub Sync Fallbacks Detected!")
+                st.code(logs, language="log")
+                if st.button("Clear Error Logs"):
+                    open(log_file_path, 'w', encoding='utf-8').close()
+                    st.rerun()
+            else:
+                st.success("No GitHub sync errors detected. All systems healthy.")
+        else:
+            st.info("Log file not found. System hasn't generated errors yet.")
 
 # --- Auto-Refresh Engine ---
 # Executed at the very end to ensure all tabs are fully rendered before we sleep/rerun.

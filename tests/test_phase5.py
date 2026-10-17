@@ -55,8 +55,60 @@ class TestPhase5Dashboard(unittest.TestCase):
         self.assertIn("pd.merge(df_req, df_trace", content)
         self.assertIn("scripts', 'traceability_validator.py'", content)
 
-        # Check for Logs logic
+        # Check for Logs logic (G4: active System Logs tab, last_run.log, scheduler.log, github_sync_errors.log)
+        self.assertIn("with tab_logs:", content)
+        self.assertNotIn("# with tab_logs:", content)
+        self.assertIn("logs', 'last_run.log'", content)
+        self.assertIn("logs', 'scheduler.log'", content)
         self.assertIn("logs', 'github_sync_errors.log'", content)
+        self.assertIn("log_parser.analyze_log_content", content)
+        self.assertNotIn("use_container_width", content)
+
+    def test_system_logs_parsing_and_filtering(self):
+        """Verify G4: Execution Summary parsing and error/warning log filtering."""
+        scripts_dir = os.path.join(self.base_dir, 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import log_parser
+
+        sample_log = (
+            "[INFO] Starting run_orchestrator.py\n"
+            "[WARNING] Falling back to local workspace CSVs to discover candidate issues.\n"
+            "[WARN] GitHub Sync Error: Recorded PR spec locally in logs/pull_requests.json.\n"
+            "[ERROR] Simulated subagent timeout during verification.\n"
+            "\n"
+            "Execution Summary:\n"
+            "Status: SUCCESS (Handoff Complete)\n"
+            "Trigger Mode: AUTO\n"
+            "Processed Ticket: #1 (Traffic Light Demonstration Layout and Initialization)\n"
+            "Feature Branch: factory/ticket-1\n"
+            "Pull Request: factory/ticket-1 -> main [QUEUED_LOCAL] (https://github.com/example/pr)\n"
+            "Errors: None\n"
+            "Warnings: Ran in SIMULATED mode because 'agy' CLI was inaccessible.\n"
+            "Next Steps: Pipeline completed natively by Antigravity.\n"
+            "--- END AGENT LOG STREAM ---\n"
+        )
+
+        analysis = log_parser.analyze_log_content(sample_log)
+        self.assertEqual(analysis["error_count"], 1)
+        # 2 [WARN]/[WARNING] lines + 1 non-None "Warnings:" summary line = 3 warning lines
+        self.assertEqual(analysis["warning_count"], 3)
+        summary = analysis["summary"]
+        self.assertTrue(summary["has_summary"])
+        self.assertEqual(summary["status"], "SUCCESS (Handoff Complete)")
+        self.assertEqual(summary["trigger_mode"], "AUTO")
+        self.assertEqual(summary["feature_branch"], "factory/ticket-1")
+        self.assertIn("QUEUED_LOCAL", summary["pull_request"])
+
+        err_only = log_parser.filter_log_lines(sample_log, "Errors Only")
+        self.assertIn("[ERROR] Simulated subagent timeout", err_only)
+        self.assertNotIn("[INFO]", err_only)
+
+        err_warn = log_parser.filter_log_lines(sample_log, "Errors & Warnings Only")
+        self.assertIn("[WARNING] Falling back", err_warn)
+        self.assertIn("[WARN] GitHub Sync Error", err_warn)
+        self.assertIn("[ERROR] Simulated subagent timeout", err_warn)
+        self.assertNotIn("[INFO] Starting", err_warn)
 
     def test_job_scheduler_persistence_and_execution(self):
         self.assertTrue(os.path.exists(self.scheduler_path), "scripts/scheduler.py is missing.")
@@ -100,6 +152,14 @@ class TestPhase5Dashboard(unittest.TestCase):
             self.assertEqual(after_run["last_status"], "SUCCESS")
             self.assertEqual(after_run["run_count"], 1)
             self.assertIsNotNone(after_run["last_run_at"])
+
+            # 5. Verify scheduler.log was written with both configuration and execution events
+            sched_log_file = os.path.join(tmpdir, 'scheduler.log')
+            self.assertTrue(os.path.exists(sched_log_file))
+            with open(sched_log_file, 'r', encoding='utf-8') as lf:
+                sched_log_text = lf.read()
+            self.assertIn("Schedule configured", sched_log_text)
+            self.assertIn("completed successfully", sched_log_text)
 
     def test_manual_trigger_coexists_with_auto_schedule(self):
         scripts_dir = os.path.join(self.base_dir, 'scripts')
