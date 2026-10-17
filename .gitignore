@@ -1,1 +1,21 @@
+# Configuration files containing credentials or sensitive tokens
 config/mcp_servers.json
+config/mcp_config.json
+.agents/mcp_config.json
+.env
+*.env
+
+# Python / Environment
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# Logs and runtime artifacts
+logs/*.log
+logs/active_run.json
+
+# OS specific
+.DS_Store
+Thumbs.db
