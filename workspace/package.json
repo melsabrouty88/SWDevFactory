@@ -1,13 +1,14 @@
 {
   "name": "workspace",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Traffic Light Demonstration Implementation and Test Suites",
+  "main": "Code/app.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test:unit": "node Tests/Unit/app.test.js && node Tests/Unit/timer.test.js",
+    "test:e2e": "node Tests/E2E/run_e2e_tests.js",
+    "test": "npm run test:unit && npm run test:e2e"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
-  "type": "commonjs"
+  "license": "ISC"
 }
