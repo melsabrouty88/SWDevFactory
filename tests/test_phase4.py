@@ -42,7 +42,7 @@ class TestPhase4Integration(unittest.TestCase):
 
         for f_path in [cls.arch_file, cls.code_file, cls.unit_file, cls.e2e_file]:
             with open(f_path, 'w') as f:
-                f.write("# Mock Content")
+                f.write("# Mock Content\n# @req_id: REQ-P4\n")
 
         # Create mock CSV rows
         cls._setup_mock_data()
@@ -121,7 +121,7 @@ class TestPhase4Integration(unittest.TestCase):
 
         # Restore file for subsequent tests
         with open(self.e2e_file, 'w') as f:
-            f.write("# Mock Content")
+            f.write("# Mock Content\n# @req_id: REQ-P4\n")
 
     def test_traceability_validator_status_failure(self):
         # Corrupt the state by changing status in CSV
@@ -151,6 +151,75 @@ class TestPhase4Integration(unittest.TestCase):
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(updated_rows)
+
+    def test_bidirectional_traceability_checks(self):
+        """Verify G8 & G7: Reverse traceability (orphaned matrix rows, unreferenced files, @req_id tags) and Sankey option builder."""
+        import sys
+        scripts_dir = os.path.join(self.base_dir, 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import traceability_validator
+
+        # 1. Missing @req_id tag in source file should fail
+        with open(self.code_file, 'w') as f:
+            f.write("# Code without req_id tag\n")
+        try:
+            res_missing_tag = subprocess.run(['python3', self.validator_script], capture_output=True, text=True)
+            self.assertEqual(res_missing_tag.returncode, 1)
+            self.assertIn("Missing '@req_id: REQ-P4' annotation", res_missing_tag.stderr)
+        finally:
+            with open(self.code_file, 'w') as f:
+                f.write("# Mock Content\n# @req_id: REQ-P4\n")
+
+        # 2. Unreferenced source code file in workspace/Code/ should fail reverse traceability
+        orphan_code = os.path.join(self.code_dir, 'orphan_unreferenced.py')
+        with open(orphan_code, 'w') as f:
+            f.write("# Unreferenced code file\n")
+        try:
+            res_orphan_file = subprocess.run(['python3', self.validator_script], capture_output=True, text=True)
+            self.assertEqual(res_orphan_file.returncode, 1)
+            self.assertIn("Unreferenced source code file", res_orphan_file.stderr)
+            self.assertIn("orphan_unreferenced.py", res_orphan_file.stderr)
+        finally:
+            if os.path.exists(orphan_code):
+                os.remove(orphan_code)
+
+        # 3. Orphaned row in traceability_matrix.csv (no matching req_id in requirements.csv) should fail
+        with open(self.trace_csv, 'r') as f:
+            orig_trace_content = f.read()
+        try:
+            with open(self.trace_csv, 'a', newline='') as f:
+                writer = csv.DictWriter(f, fieldnames=[
+                    "req_id", "architecture_doc_ref", "source_code_files",
+                    "unit_test_files", "sw_test_case_id", "verification_status"
+                ])
+                writer.writerow({
+                    "req_id": "REQ-ORPHAN-999",
+                    "architecture_doc_ref": "workspace/Architecture/req_p4_design.md",
+                    "source_code_files": "workspace/Code/p4_module.py",
+                    "unit_test_files": "workspace/Test/test_p4_module.py",
+                    "sw_test_case_id": "workspace/Test/e2e/test_p4_e2e.py",
+                    "verification_status": "Pass"
+                })
+            res_orphan_row = subprocess.run(['python3', self.validator_script], capture_output=True, text=True)
+            self.assertEqual(res_orphan_row.returncode, 1)
+            self.assertIn("Orphaned row in traceability_matrix.csv", res_orphan_row.stderr)
+        finally:
+            with open(self.trace_csv, 'w') as f:
+                f.write(orig_trace_content)
+
+        # 4. Verify Sankey option generation (G7) and bidirectional validation API (G8)
+        report = traceability_validator.run_bidirectional_validation(self.base_dir)
+        self.assertTrue(report["passed"], f"Expected audit to pass: {report['errors']}")
+        with open(self.req_csv, 'r', encoding='utf-8') as rf:
+            req_rows = list(csv.DictReader(rf))
+        with open(self.trace_csv, 'r', encoding='utf-8') as tf:
+            trace_rows = list(csv.DictReader(tf))
+        sankey_opt = traceability_validator.build_traceability_sankey_option(req_rows, trace_rows)
+        self.assertIn("series", sankey_opt)
+        self.assertEqual(sankey_opt["series"][0]["type"], "sankey")
+        self.assertTrue(len(sankey_opt["series"][0]["data"]) > 0)
+        self.assertTrue(len(sankey_opt["series"][0]["links"]) > 0)
 
     def test_pr_delivery_traceability_gate_pass(self):
         """Verify G3: PR creation succeeds on factory/ticket-<id> when traceability gate passes."""
@@ -212,7 +281,7 @@ class TestPhase4Integration(unittest.TestCase):
             self.assertIn("Traceability Gate FAILED", cli_res.stderr)
         finally:
             with open(self.e2e_file, 'w') as f:
-                f.write("# Mock Content")
+                f.write("# Mock Content\n# @req_id: REQ-P4\n")
 
 if __name__ == '__main__':
     unittest.main()

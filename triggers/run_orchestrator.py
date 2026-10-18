@@ -440,6 +440,7 @@ def invoke_orchestrator(mode, ticket_id=None):
                 f"Prioritization selected GitHub issue #{ticket_id} (\"{selected_title}\", "
                 f"score={selected_issue['score']}) as the highest priority ticket.{fallback_note} "
                 f"Fetch issue #{ticket_id} via the configured MCP servers, isolate work on branch '{feature_branch}', "
+                f"report live subagent progress via 'python3 scripts/agent_state_monitor.py --ticket {ticket_id} --agent <AgentName>', "
                 f"execute the full factory pipeline, and open a Pull Request into 'main' after traceability validation passes."
             )
         else:
@@ -449,6 +450,7 @@ def invoke_orchestrator(mode, ticket_id=None):
                 "Use the orchestrator_agent skill in AUTO mode. "
                 "Search open issues in the repository via the GitHub MCP server, "
                 "analyze labels, creation dates, and descriptions, select the single most critical issue, "
+                "report live subagent progress via 'python3 scripts/agent_state_monitor.py --ticket <id> --agent <AgentName>', "
                 "execute the full factory pipeline on branch 'factory/ticket-<id>', and open a Pull Request into 'main'."
             )
     else:
@@ -456,13 +458,19 @@ def invoke_orchestrator(mode, ticket_id=None):
         logger.info(f"Trigger Mode: MANUAL. Instructing Orchestrator to process ticket #{ticket_id} on branch {feature_branch}.")
         user_instruction = (
             f"Use the orchestrator_agent skill in MANUAL mode to process ticket #{ticket_id} on branch '{feature_branch}'. "
-            f"Use the configured MCP servers, and open a Pull Request into 'main' after traceability validation passes."
+            f"Report live subagent progress via 'python3 scripts/agent_state_monitor.py --ticket {ticket_id} --agent <AgentName>', "
+            f"use the configured MCP servers, and open a Pull Request into 'main' after traceability validation passes."
         )
 
     logger.info("Delegating execution to Antigravity CLI (agy)...")
 
     status_path = os.path.join(BASE_DIR, 'logs', 'active_run.json')
     os.makedirs(os.path.dirname(status_path), exist_ok=True)
+
+    scripts_dir = os.path.join(BASE_DIR, 'scripts')
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import agent_state_monitor
 
     ticket_display = (
         f"#{ticket_id} ({selected_title})" if selected_title else f"#{ticket_id}"
@@ -489,22 +497,21 @@ def invoke_orchestrator(mode, ticket_id=None):
         except Exception:
             pass
 
-    def update_status(agent_name, progress, message):
-        state = {
-            "status": "running",
-            "mode": mode,
-            "ticket": str(ticket_id),
-            "ticket_title": selected_title,
-            "branch": feature_branch,
-            "current_agent": agent_name,
-            "progress": progress,
-            "message": message,
-            "prioritization_queue": queue_summary,
-        }
-        tmp_path = f"{status_path}.tmp"
-        with open(tmp_path, 'w', encoding='utf-8') as f:
-            json.dump(state, f)
-        os.replace(tmp_path, status_path)
+    def update_status(agent_name, progress, message, stage_status="running"):
+        agent_state_monitor.record_agent_state(
+            agent_name=agent_name,
+            progress=progress,
+            message=message,
+            ticket_id=ticket_id,
+            mode=mode,
+            ticket_title=selected_title,
+            branch=feature_branch,
+            prioritization_queue=queue_summary,
+            stage_status=stage_status,
+            status="running",
+            active_run_path=status_path,
+            base_dir=BASE_DIR,
+        )
         print(f"[INFO] {message}")
 
     print("\n--- BEGIN AGENT LOG STREAM ---")
@@ -557,23 +564,24 @@ def invoke_orchestrator(mode, ticket_id=None):
             success = False
             error_msg = "Pipeline completed but logged internal errors."
         else:
-            print("[INFO] Handoff successful! The Antigravity IDE Chat is now executing the workflow.")
-            update_status("Requirement Agent", 30, f"Formalizing ticket {ticket_display} into atomic requirements...")
-            update_status("Architect Agent", 50, "Generating system blueprints and component boundaries...")
-            update_status("Coding Agent", 70, f"Implementing source code on branch {feature_branch}...")
-            update_status("Unit Test Agent", 85, "Writing and executing code-level unit tests...")
-            update_status("SW Test Agent", 95, "Generating E2E traceability black-box tests...")
+            print("[INFO] Handoff successful! Inspecting workspace artifacts and subagent state...")
+            wp_live = agent_state_monitor.inspect_workspace_progress(ticket_id, base_dir=BASE_DIR)
+            for stg in wp_live["stages"][:5]:
+                update_status(stg["agent"], stg["progress_weight"], f"[{stg['status'].upper()}] {stg['detail']}", stage_status=stg["status"])
             success = True
             error_msg = "None"
 
     except (FileNotFoundError, PermissionError) as sim_exc:
         logger.warning(f"{sim_exc}. Falling back to Simulated Mock Execution for UI Demonstration.")
         print("\n[WARNING] Antigravity CLI unavailable in current environment. Running in SIMULATED mode.")
-        update_status("Requirement Agent", 30, f"[SIMULATED] Formalizing ticket {ticket_display} into atomic requirements...")
-        update_status("Architect Agent", 50, "[SIMULATED] Generating system blueprints and component boundaries...")
-        update_status("Coding Agent", 70, f"[SIMULATED] Implementing source code on branch {feature_branch}...")
-        update_status("Unit Test Agent", 85, "[SIMULATED] Writing and executing code-level unit tests...")
-        update_status("SW Test Agent", 95, "[SIMULATED] Generating E2E traceability black-box tests...")
+        wp_sim = agent_state_monitor.inspect_workspace_progress(ticket_id, base_dir=BASE_DIR)
+        for stg in wp_sim["stages"][:5]:
+            update_status(
+                stg["agent"],
+                stg["progress_weight"],
+                f"[SIMULATED | Disk: {stg['status'].upper()}] {stg['detail']}",
+                stage_status=stg["status"] if stg["status"] == "completed" else "running",
+            )
         success = True
         error_msg = "None"
         warnings_msg = "Ran in SIMULATED mode because 'agy' CLI was inaccessible."
@@ -585,9 +593,6 @@ def invoke_orchestrator(mode, ticket_id=None):
     # Step 6: Delivery — Traceability Gate & Pull Request Creation (G3 & G9)
     if success and str(ticket_id).isdigit():
         try:
-            scripts_dir = os.path.join(BASE_DIR, 'scripts')
-            if scripts_dir not in sys.path:
-                sys.path.insert(0, scripts_dir)
             import github_sync
 
             update_status("Orchestrator Delivery", 98, f"Validating traceability gate & opening PR from {feature_branch}...")
@@ -618,9 +623,13 @@ def invoke_orchestrator(mode, ticket_id=None):
             logger.warning(f"PR Delivery step encountered an error: {pr_exc}")
             pr_summary_line = f"ERROR ({pr_exc})"
 
-    # Clear the active run status when done, preserving last run telemetry for Dashboard visibility
+    # Clear the active run status when done, preserving last run telemetry and disk-verified stages for Dashboard visibility
+    final_wp = agent_state_monitor.inspect_workspace_progress(ticket_id, base_dir=BASE_DIR)
     idle_payload = {
         "status": "idle",
+        "pid": os.getpid(),
+        "heartbeat_ts": time.time(),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
         "last_mode": mode,
         "last_ticket": str(ticket_id),
         "last_ticket_title": selected_title,
@@ -628,11 +637,12 @@ def invoke_orchestrator(mode, ticket_id=None):
         "last_pr_status": pr_result.get("status", "N/A"),
         "last_pr_url": pr_result.get("url"),
         "last_result": "SUCCESS" if success else "FAILED",
+        "stages": final_wp["stages"],
         "prioritization_queue": queue_summary,
     }
     tmp_path = f"{status_path}.tmp"
     with open(tmp_path, 'w', encoding='utf-8') as f:
-        json.dump(idle_payload, f)
+        json.dump(idle_payload, f, indent=2)
     os.replace(tmp_path, status_path)
 
     print("\nExecution Summary:")

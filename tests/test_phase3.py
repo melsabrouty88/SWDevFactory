@@ -75,13 +75,16 @@ class TestPhase3Integration(unittest.TestCase):
         if os.path.exists(cls.trace_csv + '.bak'):
             shutil.move(cls.trace_csv + '.bak', cls.trace_csv)
 
-        # Cleanup generated code/test files
+        # Cleanup generated code/test files and __pycache__
         mock_code_file = os.path.join(cls.code_dir, 'math_module.py')
         mock_test_file = os.path.join(cls.test_dir, 'test_math_module.py')
+        pycache_dir = os.path.join(cls.code_dir, '__pycache__')
         if os.path.exists(mock_code_file):
             os.remove(mock_code_file)
         if os.path.exists(mock_test_file):
             os.remove(mock_test_file)
+        if os.path.isdir(pycache_dir):
+            shutil.rmtree(pycache_dir, ignore_errors=True)
 
     def test_agent_definitions_exist(self):
         coding_agent_path = os.path.join(self.base_dir, 'agents', 'coding_agent.md')

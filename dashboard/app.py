@@ -46,16 +46,20 @@ tab_home, tab_job_control, tab_traceability, tab_analytics, tab_logs = st.tabs([
 with tab_home:
     st.header("Factory Overview")
     st.info("The factory is currently online. Use the Job Control tab to trigger the Orchestrator, or view the Traceability Matrix to inspect output.")
-    
-    # Live Active Run Tracking
+
+    import sys as _sys_home
+    _scripts_dir_home = os.path.join(settings['base_dir'], 'scripts')
+    if _scripts_dir_home not in _sys_home.path:
+        _sys_home.path.insert(0, _scripts_dir_home)
+    import agent_state_monitor
+
+    # Live Active Run Tracking with PID liveness healing (G5, R4)
     active_run_path = os.path.join(settings['base_dir'], 'logs', 'active_run.json')
     should_auto_refresh = False
-    active_run = {}
-    
-    if os.path.exists(active_run_path):
+    active_run = agent_state_monitor.check_and_heal_stale_run(active_run_path=active_run_path)
+
+    if active_run:
         try:
-            with open(active_run_path, 'r', encoding='utf-8') as f:
-                active_run = json.load(f)
             if active_run.get('status') == 'running':
                 st.subheader("🏃‍♂️ Live Execution Tracking")
                 run_mode = (active_run.get('mode') or 'manual').upper()
@@ -92,6 +96,41 @@ with tab_home:
             pass
     else:
         st.success("All pipelines are currently idle. System is ready for the next job.")
+
+    # Render Live 6-Stage Subagent State Monitor (G5: disk-backed artifact verification per stage)
+    monitored_ticket = (
+        active_run.get('ticket')
+        if active_run.get('status') == 'running'
+        else (active_run.get('last_ticket') or "1")
+    )
+    stage_rows = active_run.get('stages')
+    if not stage_rows and str(monitored_ticket).isdigit():
+        stage_rows = agent_state_monitor.inspect_workspace_progress(
+            monitored_ticket, base_dir=settings['base_dir']
+        ).get('stages', [])
+
+    if stage_rows:
+        with st.expander(
+            f"🤖 Subagent Stage Monitor (Ticket #{monitored_ticket} — Disk-Verified State)",
+            expanded=(active_run.get('status') == 'running'),
+        ):
+            status_icons = {
+                "completed": "✅ Completed",
+                "running": "🏃 Running",
+                "pending": "⏳ Pending",
+                "failed": "❌ Failed",
+            }
+            display_stages = [
+                {
+                    "Stage": idx + 1,
+                    "Subagent": s.get("agent"),
+                    "State": status_icons.get(s.get("status", "pending"), s.get("status", "pending")),
+                    "Progress %": f"{s.get('progress_weight', 0)}%",
+                    "Verified Workspace Artifact / Detail": s.get("detail", ""),
+                }
+                for idx, s in enumerate(stage_rows)
+            ]
+            st.dataframe(pd.DataFrame(display_stages), hide_index=True, width="stretch")
 
     # If the most recent run (or active run) was an AUTO prioritization run, show the ranked queue
     if active_run.get('prioritization_queue'):
@@ -287,33 +326,76 @@ with tab_job_control:
 
 with tab_traceability:
     st.header("🔗 Bidirectional Traceability Matrix")
-    st.markdown("Live view of the requirements and their traceability through architecture, code, and testing.")
-    
+    st.markdown("Live view of the requirements and their bidirectional traceability through architecture, source code (`@req_id`), unit tests, and E2E black-box tests.")
+
     req_csv_path = os.path.join(settings['base_dir'], settings['paths']['requirements_csv'])
     trace_csv_path = os.path.join(settings['base_dir'], settings['paths']['traceability_csv'])
-    
+
     try:
         if os.path.exists(req_csv_path) and os.path.exists(trace_csv_path):
             df_req = pd.read_csv(req_csv_path)
             df_trace = pd.read_csv(trace_csv_path)
-            
-            # Merge for a comprehensive view
+
+            # Merge for a comprehensive end-to-end view
             df_merged = pd.merge(df_req, df_trace, on="req_id", how="left")
-            
-            # Display interactive dataframe
-            st.dataframe(
-                df_merged[['req_id', 'title', 'status', 'architecture_doc_ref', 'source_code_files', 'verification_status']], 
-                width="stretch"
+
+            import sys as _sys_trace
+            _scripts_dir_trace = os.path.join(settings['base_dir'], 'scripts')
+            if _scripts_dir_trace not in _sys_trace.path:
+                _sys_trace.path.insert(0, _scripts_dir_trace)
+            import traceability_validator as tv_ui
+
+            # 1. Bidirectional Audit Summary Cards (G8)
+            audit_res = tv_ui.run_bidirectional_validation(base_dir=settings['base_dir'])
+            t_col1, t_col2, t_col3, t_col4 = st.columns(4)
+            t_col1.metric("Mapped Requirements", f"{audit_res['req_count']}", border=True)
+            t_col2.metric("@req_id Code Coverage", f"{len(audit_res['annotated_reqs'])}/{audit_res['req_count']}", border=True)
+            t_col3.metric("Verified Workspace Files", f"{audit_res['referenced_files_count']}", border=True)
+            t_col4.metric(
+                "Bidirectional Gate",
+                "PASSED" if audit_res["passed"] else f"FAILED ({len(audit_res['errors'])})",
+                border=True,
             )
-            
-            # Traceability Engine Validator Trigger
+
+            # 2. Interactive End-to-End Traceability Sankey Flow Diagram (G7)
+            st.subheader("End-to-End Traceability Flow (Sankey Diagram)")
+            st.caption("Visualizing links across **GitHub Ticket → Requirement → Architecture Blueprint → Source Code → Unit Tests → E2E Tests**.")
+            sankey_option = tv_ui.build_traceability_sankey_option(
+                df_req.to_dict(orient="records"),
+                df_trace.to_dict(orient="records"),
+            )
+            st.echarts_chart(sankey_option, height=400)
+
+            # 3. Full-Column Interactive Traceability Table (G7: includes unit_test_files and sw_test_case_id)
+            st.subheader("Complete Traceability Matrix Table")
+            full_trace_cols = [
+                'req_id',
+                'github_issue_id',
+                'title',
+                'priority',
+                'status',
+                'architecture_doc_ref',
+                'source_code_files',
+                'unit_test_files',
+                'sw_test_case_id',
+                'verification_status',
+            ]
+            avail_trace_cols = [c for c in full_trace_cols if c in df_merged.columns]
+            st.dataframe(
+                df_merged[avail_trace_cols],
+                hide_index=True,
+                width="stretch",
+            )
+
+            # 4. Traceability Engine Validator Trigger
             st.subheader("Traceability Engine Validator")
-            st.markdown("Run the strict validation script to mathematically prove all references exist on disk.")
+            st.markdown("Run the strict bidirectional validation script to mathematically prove forward coverage, `@req_id` annotations, and zero orphaned/unreferenced files.")
             if st.button("🔍 Run Traceability Validator"):
                 val_script = os.path.join(settings['base_dir'], 'scripts', 'traceability_validator.py')
                 val_result = subprocess.run(['python3', val_script], capture_output=True, text=True)
                 if val_result.returncode == 0:
                     st.success("Traceability Matrix is 100% Valid!")
+                    st.code(val_result.stdout)
                 else:
                     st.error("Traceability Matrix Validation Failed.")
                     st.code(val_result.stderr)

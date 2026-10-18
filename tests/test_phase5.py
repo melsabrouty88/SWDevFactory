@@ -50,10 +50,17 @@ class TestPhase5Dashboard(unittest.TestCase):
         self.assertIn("config', 'schedule.json'", content)
         self.assertNotIn("(Mocked)", content)
 
-        # Check for Traceability View logic
+        # Check for Traceability View logic (G7: full columns + Sankey diagram)
         self.assertIn("pd.read_csv(req_csv_path)", content)
         self.assertIn("pd.merge(df_req, df_trace", content)
         self.assertIn("scripts', 'traceability_validator.py'", content)
+        self.assertIn("unit_test_files", content)
+        self.assertIn("sw_test_case_id", content)
+        self.assertIn("st.echarts_chart", content)
+
+        # Check for Live Agent State Monitor integration (G5)
+        self.assertIn("agent_state_monitor.check_and_heal_stale_run", content)
+        self.assertIn("agent_state_monitor.inspect_workspace_progress", content)
 
         # Check for Logs logic (G4: active System Logs tab, last_run.log, scheduler.log, github_sync_errors.log)
         self.assertIn("with tab_logs:", content)
@@ -63,6 +70,47 @@ class TestPhase5Dashboard(unittest.TestCase):
         self.assertIn("logs', 'github_sync_errors.log'", content)
         self.assertIn("log_parser.analyze_log_content", content)
         self.assertNotIn("use_container_width", content)
+
+    def test_live_agent_state_monitor(self):
+        """Verify G5: Live Agent State Monitor disk-backed workspace progress and PID liveness healing."""
+        scripts_dir = os.path.join(self.base_dir, 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import agent_state_monitor
+
+        # 1. Verify workspace inspection on live Ticket #1 returns 6 stages and completed progress
+        ws_progress = agent_state_monitor.inspect_workspace_progress(ticket_id="1", base_dir=self.base_dir)
+        self.assertEqual(len(ws_progress["stages"]), 6)
+        self.assertTrue(ws_progress["computed_progress"] >= 80)
+
+        # 2. Verify record_agent_state and stale PID healing in an isolated temp active_run.json
+        with tempfile.TemporaryDirectory() as tmpdir:
+            state_path = os.path.join(tmpdir, "active_run.json")
+            recorded = agent_state_monitor.record_agent_state(
+                agent_name="Coding Agent",
+                progress=50,
+                message="Implementing workspace/Code/app.js",
+                ticket_id="1",
+                mode="manual",
+                ticket_title="Traffic Light Demo",
+                status="running",
+                active_run_path=state_path,
+                base_dir=self.base_dir,
+            )
+            self.assertEqual(recorded["status"], "running")
+            self.assertEqual(recorded["current_agent"], "Coding Agent")
+            self.assertEqual(len(recorded["stages"]), 6)
+
+            # Simulate dead PID 99999999 with expired heartbeat and verify check_and_heal_stale_run reconciles to idle
+            recorded["pid"] = 99999999
+            recorded["heartbeat_ts"] = 1.0
+            with open(state_path, "w", encoding="utf-8") as f:
+                json.dump(recorded, f)
+
+            healed = agent_state_monitor.check_and_heal_stale_run(active_run_path=state_path, grace_seconds=0.0)
+            self.assertEqual(healed["status"], "idle")
+            self.assertEqual(healed["last_ticket"], "1")
+            self.assertEqual(healed["last_mode"], "manual")
 
     def test_system_logs_parsing_and_filtering(self):
         """Verify G4: Execution Summary parsing and error/warning log filtering."""
@@ -202,7 +250,7 @@ class TestPhase5Dashboard(unittest.TestCase):
             # 6. Simulate a Manual run currently in progress when Auto Schedule comes due:
             #    Verify Auto Run defers by 30s (instead of dropping the schedule or colliding)
             with open(active_run_path, 'w', encoding='utf-8') as f:
-                json.dump({"status": "running", "mode": "manual", "ticket": "2"}, f)
+                json.dump({"status": "running", "mode": "manual", "ticket": "2", "pid": os.getpid()}, f)
             try:
                 ran = scheduler.execute_scheduled_run(config_path=cfg_path)
                 self.assertFalse(ran)
