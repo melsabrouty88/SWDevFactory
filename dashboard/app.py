@@ -424,42 +424,55 @@ with tab_traceability:
 
 with tab_analytics:
     st.header("💰 Token & Cost Analytics")
-    st.markdown("Track the LLM token consumption and estimated costs across all subagents.")
-    
+    st.markdown("Track estimated LLM token consumption and estimated costs across all subagents.")
+    st.info(
+        "Note: Token counts and costs recorded in `logs/token_usage.csv` are "
+        "agent-reported estimates rather than provider-metered API billing."
+    )
+
+    _scripts_dir_analytics = os.path.join(settings['base_dir'], 'scripts')
+    if _scripts_dir_analytics not in sys.path:
+        sys.path.insert(0, _scripts_dir_analytics)
+    import log_parser as _log_parser_analytics
+
     token_log_path = os.path.join(settings['base_dir'], 'logs', 'token_usage.csv')
-    
+
     if os.path.exists(token_log_path):
         try:
             df_tokens = pd.read_csv(token_log_path)
-            
+
             # Calculate totals
             total_prompt = df_tokens['prompt_tokens'].sum()
             total_completion = df_tokens['completion_tokens'].sum()
             total_cost = df_tokens['estimated_cost'].sum()
-            
+
             col1, col2, col3 = st.columns(3)
-            col1.metric("Total Prompt Tokens", f"{total_prompt:,}")
-            col2.metric("Total Completion Tokens", f"{total_completion:,}")
-            col3.metric("Total Estimated Cost", f"${total_cost:,.4f}")
-            
-            st.subheader("Consumption per Subagent")
-            
+            col1.metric("Estimated Prompt Tokens", f"{total_prompt:,}")
+            col2.metric("Estimated Completion Tokens", f"{total_completion:,}")
+            col3.metric("Estimated Total Cost", f"${total_cost:,.4f}")
+
+            st.subheader("Estimated Consumption per Subagent")
+
             # Group by subagent
             df_grouped = df_tokens.groupby('subagent_name').agg({
                 'prompt_tokens': 'sum',
                 'completion_tokens': 'sum',
                 'estimated_cost': 'sum'
             }).reset_index()
-            
-            # Render a bar chart for cost visualization
-            # (Note: st.bar_chart is disabled here due to a known Altair/typing_extensions TypedDictMeta bug)
-            # st.bar_chart(data=df_grouped, x='subagent_name', y='estimated_cost')
-            
+
+            if not df_grouped.empty:
+                st.echarts_chart(
+                    _log_parser_analytics.build_token_analytics_chart_option(
+                        df_grouped.to_dict("records")
+                    ),
+                    height=320,
+                )
+
             st.dataframe(df_grouped, width="stretch")
-            
-            st.subheader("Raw Token Logs")
+
+            st.subheader("Raw Token Estimate Logs")
             st.dataframe(df_tokens, width="stretch")
-            
+
         except Exception as e:
             st.error(f"Error parsing token usage logs: {str(e)}")
     else:

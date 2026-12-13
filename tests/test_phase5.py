@@ -272,12 +272,55 @@ class TestPhase5Dashboard(unittest.TestCase):
                     json.dump(run_state, f)
 
     def test_requirements_txt(self):
-        req_path = os.path.join(self.base_dir, 'dashboard', 'requirements.txt')
-        self.assertTrue(os.path.exists(req_path))
-        with open(req_path, 'r', encoding='utf-8') as f:
+        for rel_path, expected_pkgs in (
+            ('requirements.txt', ('python-dotenv', 'pandas')),
+            (os.path.join('dashboard', 'requirements.txt'), ('streamlit', 'pandas', 'altair')),
+        ):
+            req_path = os.path.join(self.base_dir, rel_path)
+            self.assertTrue(os.path.exists(req_path), f"{rel_path} is missing")
+            with open(req_path, 'r', encoding='utf-8') as f:
+                lines = [
+                    ln.strip() for ln in f
+                    if ln.strip() and not ln.strip().startswith('#')
+                ]
+
+            seen_pkgs = set()
+            for line in lines:
+                self.assertIn('==', line, f"{rel_path} dependency '{line}' must be pinned with '==' (R13)")
+                self.assertNotIn('>=', line, f"{rel_path} dependency '{line}' must not use '>=' (R13)")
+                pkg_name = line.split('==', 1)[0].strip().lower()
+                self.assertNotIn(pkg_name, seen_pkgs, f"Duplicate package '{pkg_name}' in {rel_path}")
+                seen_pkgs.add(pkg_name)
+
+            for expected in expected_pkgs:
+                self.assertIn(expected, seen_pkgs, f"Missing '{expected}' in {rel_path}")
+
+    def test_token_analytics_chart_and_estimate_disclosure(self):
+        """Verify G13: Token Analytics renders ECharts bar chart and discloses agent-reported estimates."""
+        with open(self.app_path, 'r', encoding='utf-8') as f:
             content = f.read()
-            self.assertIn("streamlit", content)
-            self.assertIn("pandas", content)
+
+        self.assertIn("agent-reported estimates", content)
+        self.assertIn("Estimated Prompt Tokens", content)
+        self.assertNotIn("# st.bar_chart", content)
+        self.assertIn("build_token_analytics_chart_option", content)
+
+        scripts_dir = os.path.join(self.base_dir, 'scripts')
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import log_parser
+
+        option = log_parser.build_token_analytics_chart_option([
+            {
+                "subagent_name": "Coding Agent",
+                "prompt_tokens": 1200,
+                "completion_tokens": 800,
+                "estimated_cost": 0.015,
+            }
+        ])
+        self.assertEqual(option["xAxis"]["data"], ["Coding Agent"])
+        self.assertEqual(option["series"][0]["type"], "bar")
+        self.assertEqual(option["series"][0]["data"][0]["value"], 0.015)
 
     def test_dashboard_localhost_binding(self):
         """Verify R2: Streamlit Dashboard is configured and launched on localhost (127.0.0.1) only."""

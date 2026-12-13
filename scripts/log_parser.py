@@ -150,3 +150,43 @@ def read_log_file(path: str) -> str:
             return f.read()
     except Exception:
         return ""
+
+
+def build_token_analytics_chart_option(grouped_records: list) -> dict:
+    """
+    Builds an Apache ECharts bar chart option visualizing estimated USD cost
+    and prompt/completion token estimates per subagent (G13).
+    """
+    names = []
+    costs = []
+    prompt_tokens = []
+    completion_tokens = []
+
+    for rec in grouped_records or []:
+        names.append(str(rec.get("subagent_name", "Unknown")))
+        costs.append(round(float(rec.get("estimated_cost", 0.0) or 0.0), 6))
+        prompt_tokens.append(int(rec.get("prompt_tokens", 0) or 0))
+        completion_tokens.append(int(rec.get("completion_tokens", 0) or 0))
+
+    return {
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
+        "legend": {"data": ["Estimated Cost (USD)"]},
+        "grid": {"left": "4%", "right": "4%", "bottom": "12%", "containLabel": True},
+        "xAxis": {"type": "category", "data": names, "axisLabel": {"interval": 0}},
+        "yAxis": {"type": "value", "name": "Est. Cost ($)"},
+        "series": [
+            {
+                "name": "Estimated Cost (USD)",
+                "type": "bar",
+                "data": [
+                    {
+                        "value": c,
+                        "promptTokens": p,
+                        "completionTokens": comp,
+                    }
+                    for c, p, comp in zip(costs, prompt_tokens, completion_tokens)
+                ],
+                "itemStyle": {"color": "#3B82F6", "borderRadius": [4, 4, 0, 0]},
+            }
+        ],
+    }

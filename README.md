@@ -59,7 +59,7 @@ Our ecosystem consists of specialized agents maintained in `.agents/skills/*/SKI
 - **CSV Data Store**: All requirements and traceability matrices are strictly documented, versioned, and stored in structured CSV formats within the workspace.
 - **Traceability Engine**: Enforces strict bidirectional traceability linking Requirements ↔ Architecture ↔ Code ↔ Tests. Running `scripts/traceability_validator.py --run-tests --sync-status` executes mapped unit and E2E tests to verify `Pass` status from real exit codes and keeps `requirements.csv` synchronized with `traceability_matrix.csv`.
 - **Execution Logging & Fallbacks**: The Orchestrator strictly logs all operations, failures, and fallbacks into structured execution logs to prevent silent failures and provide transparent summaries.
-- **Token & Cost Analytics**: The Orchestrator seamlessly tracks LLM token consumption (prompt/completion) and estimated costs across all subagent activities. Cost metrics are explicitly logged to GitHub as ticket remarks upon activity completion, and dynamically visualized per-subagent inside the Dashboard.
+- **Token & Cost Analytics**: The Orchestrator logs agent-reported estimates of LLM token consumption (prompt/completion) and estimated costs across subagent activities to GitHub remarks and `logs/token_usage.csv`, visualized via interactive ECharts bar charts inside the Dashboard.
 - **Dashboard Interface**: A visual UI to monitor agent execution states, configure scheduling for the Orchestrator, manually trigger ticket processing, track the end-to-end traceability matrix, visualize token consumption costs, and analyze execution logs (including errors and warning fallbacks).
 
 ## Workflow
