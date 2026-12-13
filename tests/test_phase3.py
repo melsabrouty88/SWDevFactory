@@ -87,13 +87,13 @@ class TestPhase3Integration(unittest.TestCase):
             shutil.rmtree(pycache_dir, ignore_errors=True)
 
     def test_agent_definitions_exist(self):
-        coding_agent_path = os.path.join(self.base_dir, 'agents', 'coding_agent.md')
-        unit_test_agent_path = os.path.join(self.base_dir, 'agents', 'unit_test_agent.md')
+        coding_agent_path = os.path.join(self.base_dir, '.agents', 'skills', 'coding_agent', 'SKILL.md')
+        unit_test_agent_path = os.path.join(self.base_dir, '.agents', 'skills', 'unit_test_agent', 'SKILL.md')
         
-        self.assertTrue(os.path.exists(coding_agent_path), "coding_agent.md is missing")
-        self.assertTrue(os.path.exists(unit_test_agent_path), "unit_test_agent.md is missing")
+        self.assertTrue(os.path.exists(coding_agent_path), "coding_agent SKILL.md is missing")
+        self.assertTrue(os.path.exists(unit_test_agent_path), "unit_test_agent SKILL.md is missing")
         
-        with open(coding_agent_path, 'r') as f:
+        with open(coding_agent_path, 'r', encoding='utf-8') as f:
             content = f.read()
             self.assertIn("github_sync_errors.log", content)
             self.assertIn("workspace/Code/", content)

@@ -118,8 +118,8 @@ def load_environment():
         sys.exit(1)
 
 
-def load_agent_definition(agent_file="agents/orchestrator_agent.md"):
-    """Loads the markdown definition for the orchestrator agent."""
+def load_agent_definition(agent_file=".agents/skills/orchestrator_agent/SKILL.md"):
+    """Loads the canonical markdown skill definition for the orchestrator agent (G17)."""
     filepath = os.path.join(BASE_DIR, agent_file)
     try:
         with open(filepath, 'r', encoding='utf-8') as f:
@@ -456,6 +456,10 @@ def invoke_orchestrator(mode, ticket_id=None):
 
     # 1. Load context
     agent_prompt = load_agent_definition()
+    logger.info(
+        f"Loaded canonical orchestrator skill definition ({len(agent_prompt)} chars) "
+        f"from .agents/skills/orchestrator_agent/SKILL.md."
+    )
 
     logger.info("Connecting to MCP Servers (GitHub, Excel-MCP)...")
     if not test_mcp_connections():

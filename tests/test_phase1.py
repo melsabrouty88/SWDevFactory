@@ -62,9 +62,25 @@ class TestPhase1(unittest.TestCase):
             self.assertIn('verification_status', headers)
 
     def test_orchestrator_agent_definition(self):
-        agent_path = os.path.join(self.base_dir, 'agents', 'orchestrator_agent.md')
-        self.assertTrue(os.path.exists(agent_path))
-        with open(agent_path, 'r') as f:
+        canonical_skills = [
+            "orchestrator_agent",
+            "requirement_agent",
+            "architect_agent",
+            "coding_agent",
+            "unit_test_agent",
+            "sw_test_agent",
+        ]
+        for skill in canonical_skills:
+            skill_path = os.path.join(self.base_dir, '.agents', 'skills', skill, 'SKILL.md')
+            self.assertTrue(os.path.exists(skill_path), f"Canonical skill missing: {skill_path}")
+
+        self.assertFalse(
+            os.path.exists(os.path.join(self.base_dir, 'agents')),
+            "Duplicate legacy agents/ directory should be removed (G17)"
+        )
+
+        agent_path = os.path.join(self.base_dir, '.agents', 'skills', 'orchestrator_agent', 'SKILL.md')
+        with open(agent_path, 'r', encoding='utf-8') as f:
             content = f.read()
             self.assertIn("[INFO]", content)
             self.assertIn("Execution Summary", content)

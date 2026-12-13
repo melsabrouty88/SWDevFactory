@@ -44,7 +44,7 @@ flowchart TD
 ```
 
 ## Agent Roles
-Our ecosystem consists of specialized agents defined in agnostic Markdown format (`.md`), making them interoperable and compatible with Antigravity, Codex, or standard setups.
+Our ecosystem consists of specialized agents maintained in `.agents/skills/*/SKILL.md` as the single canonical source of truth in agnostic Markdown format (`.md`), making them interoperable and compatible with Antigravity, Codex, or standard setups.
 
 1. **Orchestrator Agent**: Ingests issue tickets, parses context, builds the execution plan, delegates subtasks to workers, and aggregates results.
 2. **Requirement Agent**: Translates raw tickets into formal, testable requirements. breakdown the requirements into testable units. Interacts with the user to clarify ambiguities and explicitly shares assumptions for approval.

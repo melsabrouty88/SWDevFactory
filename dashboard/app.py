@@ -173,9 +173,16 @@ with tab_home:
     except Exception:
         pass
 
+    import glob as _glob_home
+    _skill_files = _glob_home.glob(os.path.join(settings['base_dir'], '.agents', 'skills', '*_agent', 'SKILL.md'))
+    subagent_count = sum(
+        1 for p in _skill_files
+        if os.path.basename(os.path.dirname(p)) != 'orchestrator_agent'
+    )
+
     col1, col2, col3 = st.columns(3)
     with col1:
-        st.metric(label="Configured Subagents", value="5")
+        st.metric(label="Configured Subagents", value=str(subagent_count))
     with col2:
         st.metric(label="Pending Tickets", value=pending_tickets_val)
     with col3:

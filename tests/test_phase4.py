@@ -96,9 +96,9 @@ class TestPhase4Integration(unittest.TestCase):
                 os.remove(f_path)
 
     def test_sw_test_agent_definition(self):
-        agent_path = os.path.join(self.base_dir, 'agents', 'sw_test_agent.md')
-        self.assertTrue(os.path.exists(agent_path), "sw_test_agent.md is missing")
-        with open(agent_path, 'r') as f:
+        agent_path = os.path.join(self.base_dir, '.agents', 'skills', 'sw_test_agent', 'SKILL.md')
+        self.assertTrue(os.path.exists(agent_path), "sw_test_agent SKILL.md is missing")
+        with open(agent_path, 'r', encoding='utf-8') as f:
             content = f.read()
             self.assertIn("acceptance_criteria", content)
             self.assertIn("workspace/Test/e2e/", content)

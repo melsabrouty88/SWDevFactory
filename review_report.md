@@ -29,6 +29,7 @@
 | **G10** | Spec Gap | **Test runner scripts in `workspace/package.json`** | ✅ **RESOLVED** | Updated `workspace/package.json` with `test:unit`, `test:e2e`, and `test` scripts executing all 30 unit tests and 12 E2E black-box tests (`npm test`). |
 | **G11** | Spec Gap | **CSV MCP (`@ishayoyo/excel-mcp`) in `mcp_servers.json`** | ✅ **RESOLVED** | Restored the `csv` MCP server entry in `config/mcp_servers.json` alongside `github` and unified config loading fallback in `run_orchestrator.py`. |
 | **G12** | Spec Gap | **CSV schemas enforced** | ✅ **RESOLVED** | Implemented `validate_csv_schemas()` in `scripts/traceability_validator.py` to validate `requirements.csv` and `traceability_matrix.csv` headers against `config/ProjConfig/schemas/*.json`. |
+| **G17** | Spec Gap | **One source of truth for agent definitions** | ✅ **RESOLVED** | Consolidated all agent definitions into `.agents/skills/*/SKILL.md`, removed duplicate `agents/*.md` files, updated `triggers/run_orchestrator.py` to load and log the canonical skill definition, and updated `dashboard/app.py` to count subagents dynamically from `.agents/skills/*_agent/SKILL.md`. |
 | **R1** | Critical Risk | **Exposed GitHub PAT & Git tracking protection** | ✅ **RESOLVED** | Verified token is revoked (`401 Bad credentials`), added sensitive files to `.gitignore`, and applied `--skip-worktree` on `config/mcp_config.json`. |
 | **R2** | Critical Risk | **Unbounded dashboard network & unrestricted `agy` permissions** | ✅ **RESOLVED** | Bound Streamlit Dashboard to `127.0.0.1` via `.streamlit/config.toml`, `run.sh`, and `run.bat`; removed `--dangerously-skip-permissions` and `shell=True` in `triggers/run_orchestrator.py` with explicit rejection guard in `build_agy_command()`. |
 | **R3** | High Risk | **Silent false success when `agy` CLI is missing** | ✅ **RESOLVED** | Removed simulated-success fallback in `triggers/run_orchestrator.py`; missing or blocked `agy` CLI now marks `stage_status="failed"`, records `last_error` in `logs/active_run.json`, prints `Status: FAILED`, skips PR creation, and exits with code `1`. |
@@ -69,7 +70,7 @@
 | G14 | **`config/.env.example` and PAT documentation**: ROADMAP P1 | Missing. | Missing |
 | G15 | **Configurable workspace**: README | `settings.json` sets `test_dir` to `workspace/Test`, but the tests live in `workspace/Tests`. Both folders exist. | Drift |
 | G16 | **Requirement status lifecycle** | `REQ-1-01` and `REQ-1-02` previously said `Pending` in `requirements.csv` while `Pass` in the matrix. **Fixed:** `scripts/traceability_validator.py` now checks for status drift and `--sync-status` atomically syncs `requirements.csv` (`Tested`/`In Progress`) with `traceability_matrix.csv`; live workspace `REQ-1-01` & `REQ-1-02` synced to `Tested`. | ✅ **Resolved** |
-| G17 | **One source of truth for agent definitions**: README | There are two copies: `agents/*.md` and `.agents/skills/*/SKILL.md`. The trigger loads `agents/orchestrator_agent.md` and then never uses it. | Drift |
+| G17 | **One source of truth for agent definitions**: README | *(Originally: Duplicate copies in `agents/*.md` and `.agents/skills/*/SKILL.md`.)* **Fixed:** Removed `agents/*.md`; `.agents/skills/*/SKILL.md` is now the sole source of truth, loaded and logged in [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py) and counted dynamically on the Dashboard Home tab. | ✅ **Resolved** |
 
 ---
 
@@ -201,7 +202,7 @@ Read the owner and repository name from `settings.json` (`"github_repo": "owner/
 - **Dependencies:** pin them in `requirements.txt`, e.g. `streamlit==1.x.y`, `altair==5.4.*`, `typing_extensions<4.16`. Then re-enable the bar chart.
 - **Framework tests:** fix the 4 failures, and mock `agy` in the trigger tests so they never start a real agent. *(Completed: 30/30 passing).*
 - **Workspace folders:** merge `workspace/Test` into `workspace/Tests` and update `settings.json`.
-- **Agent definitions:** keep `.agents/skills/*/SKILL.md` as the single source and delete `agents/*.md`, or generate one copy from the other.
+- **Agent definitions:** keep `.agents/skills/*/SKILL.md` as the single source and delete `agents/*.md`, or generate one copy from the other. *(Completed: `agents/*.md` deleted; `.agents/skills/*/SKILL.md` is canonical).*
 - **Interval input (`app.js`):** use the same parser for validation and use, and set a minimum interval:
 ```js
 const num = Number(value);
