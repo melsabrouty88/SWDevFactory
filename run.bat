@@ -19,5 +19,5 @@ call venv\Scripts\activate.bat
 
 :: Start the Streamlit Dashboard
 echo -^> Booting up the UI Control Plane...
-streamlit run dashboard\app.py
+streamlit run dashboard\app.py --server.address 127.0.0.1
 pause

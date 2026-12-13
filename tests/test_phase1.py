@@ -69,30 +69,47 @@ class TestPhase1(unittest.TestCase):
             self.assertIn("[INFO]", content)
             self.assertIn("Execution Summary", content)
 
+    def _create_mock_agy(self, tmpdir):
+        mock_path = os.path.join(tmpdir, "mock_agy.py")
+        with open(mock_path, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "_ = sys.stdin.read()\n"
+                "print('[INFO] Mock agy completed successfully.')\n"
+            )
+        os.chmod(mock_path, 0o755)
+        return mock_path
+
     def test_trigger_script_auto_mode(self):
+        import tempfile
         trigger_path = os.path.join(self.base_dir, 'triggers', 'run_orchestrator.py')
         self.assertTrue(os.access(trigger_path, os.X_OK), "run_orchestrator.py is not executable")
-        
-        # We need to temporarily set the token to bypass the missing token error
-        env = os.environ.copy()
-        env['GITHUB_PERSONAL_ACCESS_TOKEN'] = 'test_token'
-        
-        result = subprocess.run([trigger_path, '--auto'], env=env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("Trigger Mode: AUTO", result.stdout)
-        self.assertIn("Status: SUCCESS", result.stdout)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = os.environ.copy()
+            env['GITHUB_PERSONAL_ACCESS_TOKEN'] = 'test_token'
+            env['AGY_CLI_PATH'] = self._create_mock_agy(tmpdir)
+
+            result = subprocess.run([trigger_path, '--auto'], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("Trigger Mode: AUTO", result.stdout)
+            self.assertIn("Status: SUCCESS", result.stdout)
 
     def test_trigger_script_manual_mode(self):
+        import tempfile
         trigger_path = os.path.join(self.base_dir, 'triggers', 'run_orchestrator.py')
-        
-        env = os.environ.copy()
-        env['GITHUB_PERSONAL_ACCESS_TOKEN'] = 'test_token'
-        
-        result = subprocess.run([trigger_path, '--ticket', '42'], env=env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("Trigger Mode: MANUAL", result.stdout)
-        self.assertIn("ticket #42", result.stdout)
-        self.assertIn("Status: SUCCESS", result.stdout)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = os.environ.copy()
+            env['GITHUB_PERSONAL_ACCESS_TOKEN'] = 'test_token'
+            env['AGY_CLI_PATH'] = self._create_mock_agy(tmpdir)
+
+            result = subprocess.run([trigger_path, '--ticket', '42'], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("Trigger Mode: MANUAL", result.stdout)
+            self.assertIn("ticket #42", result.stdout)
+            self.assertIn("Status: SUCCESS", result.stdout)
 
     def test_trigger_script_missing_token_failure(self):
         trigger_path = os.path.join(self.base_dir, 'triggers', 'run_orchestrator.py')
@@ -164,6 +181,48 @@ class TestPhase1(unittest.TestCase):
 
         # Critical bug ticket outranks standard pending ticket
         self.assertGreater(s_critical["score"], s_pending["score"])
+
+    def test_orchestrator_no_shell_or_skip_permissions(self):
+        import sys
+        trigger_path = os.path.join(self.base_dir, 'triggers', 'run_orchestrator.py')
+        with open(trigger_path, 'r', encoding='utf-8') as f:
+            source = f.read()
+
+        self.assertNotIn("shell=True", source)
+        self.assertIn("shell=False", source)
+        self.assertNotIn('f\'echo "{safe_prompt}"', source)
+
+        triggers_dir = os.path.join(self.base_dir, 'triggers')
+        if triggers_dir not in sys.path:
+            sys.path.insert(0, triggers_dir)
+        import run_orchestrator
+
+        self.assertEqual(
+            run_orchestrator.build_agy_command("/usr/bin/agy"),
+            ["/usr/bin/agy", "-p", "--sandbox"]
+        )
+        with self.assertRaises(ValueError):
+            run_orchestrator.build_agy_command("/usr/bin/agy", ["--dangerously-skip-permissions"])
+
+    def test_prompt_special_chars_passed_safely_without_shell(self):
+        import sys
+        import tempfile
+        triggers_dir = os.path.join(self.base_dir, 'triggers')
+        if triggers_dir not in sys.path:
+            sys.path.insert(0, triggers_dir)
+        import run_orchestrator
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stub_path = os.path.join(tmpdir, "echo_stdin.py")
+            with open(stub_path, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport sys\nsys.stdout.write(sys.stdin.read())\n")
+            os.chmod(stub_path, 0o755)
+
+            payload = 'Test "quotes" $HOME `id` ; rm -rf / && echo pwned'
+            cmd_args = run_orchestrator.build_agy_command(stub_path)
+            proc = subprocess.run(cmd_args, input=payload, shell=False, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(proc.stdout, payload)
 
 if __name__ == '__main__':
     unittest.main()

@@ -397,6 +397,57 @@ def prioritize_open_issues(repo=DEFAULT_REPO):
     return selected, scored
 
 
+def resolve_agy_command():
+    """
+    Resolves the Antigravity CLI executable path safely.
+    If AGY_CLI_PATH is explicitly set, validates that specific path (allowing tests to override or disable).
+    """
+    override = os.environ.get("AGY_CLI_PATH", "").strip()
+    if override:
+        if os.path.isfile(override) and os.access(override, os.X_OK):
+            return override
+        return None
+
+    agy_cmd = shutil.which("agy")
+    if agy_cmd:
+        return agy_cmd
+
+    common_paths = [
+        "/usr/local/bin/agy",
+        os.path.expanduser("~/.local/bin/agy"),
+        os.path.expanduser("~/.gemini/bin/agy"),
+        os.path.expanduser("~/bin/agy"),
+    ]
+    for p in common_paths:
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def build_agy_command(agy_cmd, extra_args=None):
+    """
+    Builds an argument list for invoking `agy` without a shell (R2, R16).
+    Explicitly rejects `--dangerously-skip-permissions`.
+    """
+    if extra_args is None:
+        settings = load_settings()
+        extra_args = settings.get("agy_cli_args", ["-p", "--sandbox"])
+
+    if not isinstance(extra_args, list):
+        raise ValueError("agy_cli_args must be a list of CLI argument strings.")
+
+    validated_args = []
+    for arg in extra_args:
+        arg_str = str(arg).strip()
+        if not arg_str:
+            continue
+        if arg_str == "--dangerously-skip-permissions":
+            raise ValueError("Flag '--dangerously-skip-permissions' is disallowed for security (R2).")
+        validated_args.append(arg_str)
+
+    return [agy_cmd, *validated_args]
+
+
 def invoke_orchestrator(mode, ticket_id=None):
     """
     Invokes the AI Orchestrator Agent in either 'auto' (prioritization) or 'manual' (specific ticket) mode.
@@ -526,25 +577,20 @@ def invoke_orchestrator(mode, ticket_id=None):
     try:
         update_status("Antigravity Engine", 25, "Executing native LLM pipeline inside the IDE environment...")
 
-        agy_cmd = shutil.which("agy")
-        if not agy_cmd:
-            common_paths = [
-                "/usr/local/bin/agy",
-                os.path.expanduser("~/.local/bin/agy"),
-                os.path.expanduser("~/.gemini/bin/agy"),
-                os.path.expanduser("~/bin/agy")
-            ]
-            for p in common_paths:
-                if os.path.exists(p) and os.access(p, os.X_OK):
-                    agy_cmd = p
-                    break
-
+        agy_cmd = resolve_agy_command()
         if not agy_cmd:
             raise FileNotFoundError("agy binary not found or not executable")
 
-        safe_prompt = user_instruction.replace('"', '\\"')
-        cmd_string = f'echo "{safe_prompt}" | {agy_cmd} --dangerously-skip-permissions'
-        process = subprocess.run(cmd_string, shell=True, capture_output=True, text=True)
+        cmd_args = build_agy_command(agy_cmd)
+        agy_timeout = int(os.environ.get("AGY_TIMEOUT_SECONDS", "3600"))
+        process = subprocess.run(
+            cmd_args,
+            input=user_instruction,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=agy_timeout,
+        )
 
         if process.stdout:
             print(process.stdout, end="")
@@ -571,6 +617,10 @@ def invoke_orchestrator(mode, ticket_id=None):
             success = True
             error_msg = "None"
 
+    except subprocess.TimeoutExpired:
+        logger.error(f"Antigravity CLI timed out after {agy_timeout}s.")
+        success = False
+        error_msg = f"Antigravity CLI timed out after {agy_timeout}s."
     except (FileNotFoundError, PermissionError) as sim_exc:
         logger.warning(f"{sim_exc}. Falling back to Simulated Mock Execution for UI Demonstration.")
         print("\n[WARNING] Antigravity CLI unavailable in current environment. Running in SIMULATED mode.")

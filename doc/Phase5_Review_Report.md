@@ -3,7 +3,7 @@
 **Scope:** [README.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/README.md) and [ROADMAP.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/ROADMAP.md), compared against `triggers/`, `dashboard/`, `scripts/`, `config/`, `.agents/`, `agents/`, `workspace/` and `tests/`.
 
 **What I ran:**
-- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**.
+- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Step 1): 33 tests, 33 passing (0 failures)**.
 - **Generated unit tests** (`node workspace/Tests/Unit/*.test.js`): all pass (**30/30 passing**).
 - **Cypress / E2E tests:** Originally not runnable via `npm test`; **Update (2026-10-17): `workspace/package.json` configured with `npm test` (`test:unit` + `test:e2e`), 12/12 E2E black-box tests passing**.
 
@@ -30,6 +30,7 @@
 | **G11** | Spec Gap | **CSV MCP (`@ishayoyo/excel-mcp`) in `mcp_servers.json`** | ✅ **RESOLVED** | Restored the `csv` MCP server entry in `config/mcp_servers.json` alongside `github` and unified config loading fallback in `run_orchestrator.py`. |
 | **G12** | Spec Gap | **CSV schemas enforced** | ✅ **RESOLVED** | Implemented `validate_csv_schemas()` in `scripts/traceability_validator.py` to validate `requirements.csv` and `traceability_matrix.csv` headers against `config/ProjConfig/schemas/*.json`. |
 | **R1** | Critical Risk | **Exposed GitHub PAT & Git tracking protection** | ✅ **RESOLVED** | Verified token is revoked (`401 Bad credentials`), added sensitive files to `.gitignore`, and applied `--skip-worktree` on `config/mcp_config.json`. |
+| **R2** | Critical Risk | **Unbounded dashboard network & unrestricted `agy` permissions** | ✅ **RESOLVED** | Bound Streamlit Dashboard to `127.0.0.1` via `.streamlit/config.toml`, `run.sh`, and `run.bat`; removed `--dangerously-skip-permissions` and `shell=True` in `triggers/run_orchestrator.py` with explicit rejection guard in `build_agy_command()`. |
 | **R4** | High Risk | **Dashboard stuck on "running" on early exit / invalid input** | ✅ **RESOLVED** | Validated numeric ticket IDs in `dashboard/app.py` before writing `active_run.json`, added `active_run.json` reset to `idle` on credential failures in `run_orchestrator.py`, and added automatic PID liveness healing (`check_and_heal_stale_run`) in `scripts/agent_state_monitor.py`. |
 | **R5** | High Risk | **Manual & Scheduled Auto Run collision** | ✅ **RESOLVED** | Added `is_pipeline_busy()` check in `scripts/scheduler.py` that defers due scheduled auto runs by 30s when a manual run is active, preserving both runs without overwriting `config/schedule.json` or losing the `prioritization_queue`. |
 | **R6** | High Risk | **Network & subprocess timeouts** | ✅ **RESOLVED** | Added 15s HTTP timeouts in `scripts/github_sync.py`, 10s timeouts on GitHub API/`gh` calls in `triggers/run_orchestrator.py`, and 600s timeout on scheduled runs in `scripts/scheduler.py`. |
@@ -39,6 +40,7 @@
 | **R11** | Medium Risk | **Validator robustness (duplicates, schemas, path confinement)** | ✅ **RESOLVED** | `scripts/traceability_validator.py` now enforces UTF-8 encoding, detects duplicate `req_id` rows, validates headers against JSON schemas, and confines all file references to `workspace/` via `is_safe_workspace_path()`. |
 | **R12** | Medium Risk | **Dashboard ticket ID validation & Python executable** | ✅ **RESOLVED** | Enforced `ticket_id.strip().isdigit()` in `dashboard/app.py` and `sys.executable` in `scripts/scheduler.py`. |
 | **R14** | Medium Risk | **Framework unit test failures (4 of 22 failing)** | ✅ **RESOLVED** | Fixed all 4 failing tests and added 8 new integration/unit tests covering G1–G5, G7–G9, G12, and R11 (**30/30 passing**). |
+| **R16** | Low Risk | **Fragile shell prompt quoting in `run_orchestrator.py`** | ✅ **RESOLVED** | Replaced `echo "..." \| agy` (`shell=True`) with `subprocess.run([agy_cmd, ...], input=user_instruction, shell=False, timeout=...)` so prompts pass directly via stdin without shell interpolation. |
 | **R17** | Low Risk | **`.gitignore` coverage** | ✅ **RESOLVED** | Expanded `.gitignore` with Python, log, OS, PR manifest, scheduler PID, and secret file patterns. |
 | **R18** | Low Risk | **Deprecated calls (`datetime.utcnow()`, `use_container_width`)** | ✅ **RESOLVED** | Replaced `datetime.utcnow()` with `datetime.now(timezone.utc)` in `scripts/report_generator.py` and replaced `use_container_width=True` with `width="stretch"` across `dashboard/app.py`. |
 
@@ -74,7 +76,7 @@
 | ID | Finding | Location | Status |
 |---|---|---|---|
 | R1 | **Leaked GitHub token**, pushed to the remote (see the caution box above). | git history, `config/mcp_config.json` | ✅ **Resolved** (Verified revoked `401`; `.gitignore` + `--skip-worktree` applied) |
-| R2 | **Agents run with every permission and no human in the loop.** `--dangerously-skip-permissions` plus `shell=True`, triggered from a dashboard with no login. Streamlit listens on all network interfaces by default, so anyone on your network could start an agent that runs arbitrary commands on your Mac. | [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py), [app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py) | Open |
+| R2 | **Agents run with every permission and no human in the loop.** `--dangerously-skip-permissions` plus `shell=True`, triggered from a dashboard with no login. Streamlit listens on all network interfaces by default, so anyone on your network could start an agent that runs arbitrary commands on your Mac. | [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py), [app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py), [.streamlit/config.toml](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/.streamlit/config.toml) | ✅ **Resolved** (Bound to `127.0.0.1`; dropped `--dangerously-skip-permissions` & `shell=True`) |
 
 ### High
 | ID | Finding | Location | Status |
@@ -100,7 +102,7 @@
 | ID | Finding | Location | Status |
 |---|---|---|---|
 | R15 | **Validation and parsing disagree.** `validateInterval` uses `Number()` while the code then uses `parseFloat()`. For `"0x10"`, validation passes (16) but the parsed value is 0, so `start(0)` fails without any message. Tiny values like `1e-9` are accepted and produce a busy-loop timer. | [app.js#L305-L360](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/workspace/Code/app.js#L305-L360) | Open |
-| R16 | **Fragile prompt quoting.** The `echo "…" \| agy` shell pipe only escapes `"`. It's safe today because the ticket ID is an int, but it breaks as soon as free text goes into the prompt. | `run_orchestrator.py` | Open |
+| R16 | **Fragile prompt quoting.** The `echo "…" \| agy` shell pipe only escapes `"`. It's safe today because the ticket ID is an int, but it breaks as soon as free text goes into the prompt. | `run_orchestrator.py` | ✅ **Resolved** (`shell=False` + `input=user_instruction` stdin pipe) |
 | R17 | **Stray files committed:** `__pycache__` in `workspace/Code`, `test_st.py` and `.DS_Store`. `.gitignore` covers only one file. | repo root, `.gitignore` | ✅ **Resolved** (`.gitignore` updated with full exclusion list) |
 | R18 | **Deprecated calls:** `datetime.utcnow()` and `use_container_width`. | `report_generator.py`, `app.py` | ✅ **Resolved** (`datetime.now(timezone.utc)` and `width="stretch"` adopted) |
 
@@ -119,13 +121,10 @@ if not pat or pat.startswith(("YOUR_", "ghp_demo")):
 ```
 3. Add the following to `.gitignore`: `.env`, `config/mcp_*.json`, `__pycache__/`, `.DS_Store`, `logs/*.log`, `logs/active_run.json`. *(Completed in `.gitignore`).*
 
-### F2: Lock down execution (R2, R16)
-- Bind Streamlit to localhost only: `streamlit run dashboard/app.py --server.address 127.0.0.1`.
-- Drop `--dangerously-skip-permissions`. Use the CLI's allow-list instead, or run the agent in a container or sandbox.
-- Call `agy` without a shell:
-```python
-proc = subprocess.run([agy_cmd, "-p", prompt], capture_output=True, text=True, timeout=3600)
-```
+### F2: Lock down execution (R2, R16) — ✅ *Completed*
+- Bound Streamlit to localhost only via `.streamlit/config.toml`, `run.sh`, and `run.bat` (`--server.address 127.0.0.1`).
+- Dropped `--dangerously-skip-permissions` and added an explicit rejection guard in `build_agy_command()` (`triggers/run_orchestrator.py`).
+- Invoked `agy` without a shell (`shell=False`, `input=user_instruction`, `timeout=AGY_TIMEOUT_SECONDS`).
 
 ### F3: Honest status reporting (R3, R4, R6, R8, G5) — ✅ *Atomic writes (R8), early-exit reset (R4), PID liveness healing & disk-backed stage monitor (G5) Completed*
 Wrap the whole trigger so the status file is **always** finalized, written atomically, and includes the process ID (PID) so the dashboard can spot dead runs:

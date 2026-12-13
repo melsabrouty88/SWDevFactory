@@ -89,6 +89,8 @@ The repository is equipped with native 1-click execution scripts for both macOS/
 2. **Launch Dashboard**: Double-click `run.bat` to boot up the system UI control plane.
 
 ### Inside the Dashboard
+By default, `./run.sh` and `./run.bat` (together with `.streamlit/config.toml`) bind the Streamlit Dashboard exclusively to `127.0.0.1` (localhost-only) so triggers cannot be started from other hosts on your network.
+
 Once the dashboard opens in your browser:
 * **Job Control**: Navigate to the `Job Control` tab to manually trigger the Orchestrator by entering a GitHub Ticket ID, or configure an automated schedule.
 * **Traceability Matrix**: View the live, mathematical proof linking requirements to code and tests.

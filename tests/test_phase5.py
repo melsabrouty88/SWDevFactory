@@ -186,8 +186,13 @@ class TestPhase5Dashboard(unittest.TestCase):
             self.assertTrue(scheduler.is_schedule_due(loaded, now=future_time))
 
             # 4. Verify CLI --once --force executes the auto-triage pipeline and records run metadata
+            mock_agy = os.path.join(tmpdir, 'mock_agy.py')
+            with open(mock_agy, 'w', encoding='utf-8') as mf:
+                mf.write("#!/usr/bin/env python3\nimport sys\n_ = sys.stdin.read()\nprint('[INFO] Mock agy completed.')\n")
+            os.chmod(mock_agy, 0o755)
             env = os.environ.copy()
             env['GITHUB_PERSONAL_ACCESS_TOKEN'] = 'test_token'
+            env['AGY_CLI_PATH'] = mock_agy
             result = subprocess.run(
                 [sys.executable, self.scheduler_path, '--once', '--force', '--config', cfg_path],
                 env=env,
@@ -226,8 +231,13 @@ class TestPhase5Dashboard(unittest.TestCase):
             self.assertTrue(sched_before["enabled"])
 
             # 2. Run an Auto run first so prioritization_queue is populated in active_run.json
+            mock_agy = os.path.join(tmpdir, 'mock_agy.py')
+            with open(mock_agy, 'w', encoding='utf-8') as mf:
+                mf.write("#!/usr/bin/env python3\nimport sys\n_ = sys.stdin.read()\nprint('[INFO] Mock agy completed.')\n")
+            os.chmod(mock_agy, 0o755)
             env = os.environ.copy()
             env['GITHUB_PERSONAL_ACCESS_TOKEN'] = 'test_token'
+            env['AGY_CLI_PATH'] = mock_agy
             subprocess.run([trigger_path, '--auto'], env=env, capture_output=True, text=True)
 
             # 3. Trigger a Manual run for ticket #2
@@ -268,6 +278,20 @@ class TestPhase5Dashboard(unittest.TestCase):
             content = f.read()
             self.assertIn("streamlit", content)
             self.assertIn("pandas", content)
+
+    def test_dashboard_localhost_binding(self):
+        """Verify R2: Streamlit Dashboard is configured and launched on localhost (127.0.0.1) only."""
+        toml_path = os.path.join(self.base_dir, '.streamlit', 'config.toml')
+        self.assertTrue(os.path.exists(toml_path), ".streamlit/config.toml is missing")
+        with open(toml_path, 'r', encoding='utf-8') as f:
+            toml_content = f.read()
+        self.assertIn('address = "127.0.0.1"', toml_content)
+
+        for script_name in ('run.sh', 'run.bat'):
+            script_path = os.path.join(self.base_dir, script_name)
+            with open(script_path, 'r', encoding='utf-8') as f:
+                script_content = f.read()
+            self.assertIn("--server.address 127.0.0.1", script_content, f"{script_name} must bind to 127.0.0.1")
 
 if __name__ == '__main__':
     unittest.main()
