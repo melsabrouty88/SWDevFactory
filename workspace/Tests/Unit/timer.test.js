@@ -821,6 +821,56 @@ test('REQ-2-02', 'stopping timer via "Stop Timer" button leaves currently active
     assert.strictEqual(yellowLight.classList.contains('active'), true, 'Yellow light must stay unchanged');
 });
 
+/**
+ * @req_id: REQ-2-01
+ */
+test('REQ-2-01', 'rejects non-decimal strings (0x10, 0b101, 0o10, 10px) consistently across validator and timer', () => {
+    const ui = new TrafficLightUI();
+    for (const bad of ['0x10', '0b101', '0o10', '10px', '3abc']) {
+        assert.strictEqual(ui.validateInterval(bad), false, `validateInterval should reject ${bad}`);
+        assert.strictEqual(ui.timer.setInterval(bad), false, `setInterval should reject ${bad}`);
+    }
+    assert.strictEqual(ui.timer.getInterval(), 3, 'Timer interval should stay at default 3');
+});
+
+/**
+ * @req_id: REQ-2-01
+ */
+test('REQ-2-01', 'enforces safe interval bounds [0.5, 3600] to prevent busy-loop or excessive timers', () => {
+    const ui = new TrafficLightUI();
+
+    for (const outOfBounds of [1e-9, '1e-9', 0.1, 0.49, 3600.01, 3601, 1e9]) {
+        assert.strictEqual(ui.validateInterval(outOfBounds), false, `Should reject out-of-bounds ${outOfBounds}`);
+        assert.strictEqual(ui.timer.setInterval(outOfBounds), false, `setInterval should reject ${outOfBounds}`);
+    }
+
+    assert.strictEqual(ui.validateInterval('0.5'), true, 'Exact lower bound 0.5 should be valid');
+    assert.strictEqual(ui.timer.setInterval('0.5'), true);
+    assert.strictEqual(ui.timer.getInterval(), 0.5);
+
+    assert.strictEqual(ui.validateInterval('3600'), true, 'Exact upper bound 3600 should be valid');
+    assert.strictEqual(ui.timer.setInterval('3600'), true);
+    assert.strictEqual(ui.timer.getInterval(), 3600);
+});
+
+/**
+ * @req_id: REQ-2-01
+ */
+test('REQ-2-01', 'clicking Start Timer with 0x10 or 1e-9 displays validation error and does not start timer', () => {
+    const ui = new TrafficLightUI();
+    const intervalInput = mockDoc.getElementById('timer-interval-input');
+    const toggleBtn = mockDoc.getElementById('timer-toggle-btn');
+    const errorMsg = mockDoc.getElementById('timer-error-msg');
+
+    for (const bad of ['0x10', '1e-9']) {
+        intervalInput.value = bad;
+        toggleBtn.click();
+        assert.strictEqual(ui.timer.isRunning(), false, `Timer must not start for ${bad}`);
+        assert.strictEqual(toggleBtn.textContent, 'Start Timer');
+        assert.strictEqual(errorMsg.textContent, 'Please enter a valid positive number.');
+    }
+});
+
 // ============================================================================
 // Test Execution Summary
 // ============================================================================

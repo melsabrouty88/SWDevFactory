@@ -1,3 +1,33 @@
+const MIN_INTERVAL_SECONDS = 0.5;
+const MAX_INTERVAL_SECONDS = 3600;
+const DECIMAL_NUMBER_REGEX = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+
+/**
+ * Strictly parses and validates a timer interval in seconds.
+ * Rejects non-decimal formats (e.g., "0x10"), non-finite values,
+ * and out-of-range values (< 0.5s or > 3600s) to prevent busy-loop timers.
+ * @req_id: REQ-2-01
+ * @param {*} value - Raw input value.
+ * @returns {number|null} - Validated interval in seconds, or null if invalid.
+ */
+function parseIntervalSeconds(value) {
+    if (value === null || value === undefined || typeof value === 'boolean') {
+        return null;
+    }
+    if (typeof value === 'string') {
+        if (!DECIMAL_NUMBER_REGEX.test(value)) {
+            return null;
+        }
+    } else if (typeof value !== 'number') {
+        return null;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < MIN_INTERVAL_SECONDS || num > MAX_INTERVAL_SECONDS) {
+        return null;
+    }
+    return num;
+}
+
 /**
  * Manages the state of the traffic light demonstration.
  * Ensures mutual exclusion of active lights.
@@ -83,8 +113,8 @@ class TrafficLightTimer {
      * @returns {boolean} - True if valid and set, false otherwise.
      */
     setInterval(seconds) {
-        const val = Number(seconds);
-        if (!Number.isFinite(val) || val <= 0) {
+        const val = parseIntervalSeconds(seconds);
+        if (val === null) {
             return false;
         }
         this.interval = val;
@@ -298,17 +328,13 @@ class TrafficLightUI {
     }
 
     /**
-     * Validates if the given value is a positive finite number (> 0).
+     * Validates if the given value is a positive finite decimal number within safe bounds [0.5, 3600].
      * @req_id: REQ-2-01
      * @param {*} value - Value to validate.
-     * @returns {boolean} - True if valid positive number.
+     * @returns {boolean} - True if valid interval in seconds.
      */
     validateInterval(value) {
-        if (value === null || value === undefined || value === '') {
-            return false;
-        }
-        const num = Number(value);
-        return Number.isFinite(num) && num > 0;
+        return parseIntervalSeconds(value) !== null;
     }
 
     /**
@@ -318,7 +344,8 @@ class TrafficLightUI {
     handleIntervalInput() {
         if (!this.intervalInput) return;
         const val = this.intervalInput.value;
-        if (!this.validateInterval(val)) {
+        const intervalSec = parseIntervalSeconds(val);
+        if (intervalSec === null) {
             if (this.timerErrorMsg) {
                 this.timerErrorMsg.textContent = 'Please enter a valid positive number.';
             }
@@ -326,7 +353,6 @@ class TrafficLightUI {
             if (this.timerErrorMsg) {
                 this.timerErrorMsg.textContent = '';
             }
-            const intervalSec = parseFloat(val);
             if (this.timer) {
                 this.timer.setInterval(intervalSec);
             }
@@ -345,7 +371,8 @@ class TrafficLightUI {
             this.renderTimerControls();
         } else {
             const rawVal = this.intervalInput ? this.intervalInput.value : '3';
-            if (!this.validateInterval(rawVal)) {
+            const interval = parseIntervalSeconds(rawVal);
+            if (interval === null) {
                 if (this.timerErrorMsg) {
                     this.timerErrorMsg.textContent = 'Please enter a valid positive number.';
                 }
@@ -356,7 +383,6 @@ class TrafficLightUI {
                 this.timerErrorMsg.textContent = '';
             }
 
-            const interval = parseFloat(rawVal);
             this.timer.start(interval);
             this.render();
             this.renderTimerControls();
@@ -410,5 +436,12 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { TrafficLightState, TrafficLightTimer, TrafficLightUI };
+    module.exports = {
+        TrafficLightState,
+        TrafficLightTimer,
+        TrafficLightUI,
+        parseIntervalSeconds,
+        MIN_INTERVAL_SECONDS,
+        MAX_INTERVAL_SECONDS,
+    };
 }

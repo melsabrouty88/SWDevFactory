@@ -4,7 +4,7 @@
 
 **What I ran:**
 - **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Steps 1–3): 36 tests, 36 passing (0 failures)**; **Track A (`G17`, `G15`, `G14`, `R13`, `G13`): 38 tests, 38 passing (0 failures)**.
-- **Generated unit tests** (`node workspace/Tests/Unit/*.test.js`): all pass (**30/30 passing**).
+- **Generated unit tests** (`node workspace/Tests/Unit/*.test.js`): all pass (`app.test.js` + `timer.test.js` **33/33 passing**).
 - **Cypress / E2E tests:** Originally not runnable via `npm test`; **Update (2026-10-17): `workspace/package.json` configured with `npm test` (`test:unit` + `test:e2e`), 12/12 E2E black-box tests passing**.
 
 > [!CAUTION]
@@ -48,6 +48,7 @@
 | **R12** | Medium Risk | **Dashboard ticket ID validation & Python executable** | ✅ **RESOLVED** | Enforced `ticket_id.strip().isdigit()` in `dashboard/app.py` and `sys.executable` in `scripts/scheduler.py`. |
 | **R13** | Medium Risk | **Unpinned Python dependencies** | ✅ **RESOLVED** | Pinned exact package versions with `==` across `requirements.txt` (`python-dotenv==1.2.4`, `pandas==2.2.1`) and `dashboard/requirements.txt` (`streamlit==1.65.0`, `pandas==2.2.1`, `altair==5.5.0`) without duplicates. |
 | **R14** | Medium Risk | **Framework unit test failures (4 of 22 failing)** | ✅ **RESOLVED** | Fixed all 4 failing tests and added 8 new integration/unit tests covering G1–G5, G7–G9, G12, and R11 (**30/30 passing**). |
+| **R15** | Low Risk | **Interval validation/parsing mismatch & busy-loop bounds in `app.js`** | ✅ **RESOLVED** | Unified validation and parsing via `parseIntervalSeconds()` in `workspace/Code/app.js`, rejecting non-decimal literals (`0x10`, `0b101`, `10px`) and enforcing safe bounds `[0.5, 3600]`, with unit tests in `workspace/Tests/Unit/timer.test.js`. |
 | **R16** | Low Risk | **Fragile shell prompt quoting in `run_orchestrator.py`** | ✅ **RESOLVED** | Replaced `echo "..." \| agy` (`shell=True`) with `subprocess.run([agy_cmd, ...], input=user_instruction, shell=False, timeout=...)` so prompts pass directly via stdin without shell interpolation. |
 | **R17** | Low Risk | **`.gitignore` coverage** | ✅ **RESOLVED** | Expanded `.gitignore` with Python, log, OS, PR manifest, scheduler PID, and secret file patterns. |
 | **R18** | Low Risk | **Deprecated calls (`datetime.utcnow()`, `use_container_width`)** | ✅ **RESOLVED** | Replaced `datetime.utcnow()` with `datetime.now(timezone.utc)` in `scripts/report_generator.py` and replaced `use_container_width=True` with `width="stretch"` across `dashboard/app.py`. |
@@ -109,7 +110,7 @@
 ### Low
 | ID | Finding | Location | Status |
 |---|---|---|---|
-| R15 | **Validation and parsing disagree.** `validateInterval` uses `Number()` while the code then uses `parseFloat()`. For `"0x10"`, validation passes (16) but the parsed value is 0, so `start(0)` fails without any message. Tiny values like `1e-9` are accepted and produce a busy-loop timer. | [app.js#L305-L360](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/workspace/Code/app.js#L305-L360) | Open |
+| R15 | **Validation and parsing disagree.** `validateInterval` uses `Number()` while the code then uses `parseFloat()`. For `"0x10"`, validation passes (16) but the parsed value is 0, so `start(0)` fails without any message. Tiny values like `1e-9` are accepted and produce a busy-loop timer. | [app.js#L305-L360](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/workspace/Code/app.js#L305-L360) | ✅ **Resolved** (`parseIntervalSeconds()` strict decimal parser + `[0.5, 3600]` bounds) |
 | R16 | **Fragile prompt quoting.** The `echo "…" \| agy` shell pipe only escapes `"`. It's safe today because the ticket ID is an int, but it breaks as soon as free text goes into the prompt. | `run_orchestrator.py` | ✅ **Resolved** (`shell=False` + `input=user_instruction` stdin pipe) |
 | R17 | **Stray files committed:** `__pycache__` in `workspace/Code`, `test_st.py` and `.DS_Store`. `.gitignore` covers only one file. | repo root, `.gitignore` | ✅ **Resolved** (`.gitignore` updated with full exclusion list) |
 | R18 | **Deprecated calls:** `datetime.utcnow()` and `use_container_width`. | `report_generator.py`, `app.py` | ✅ **Resolved** (`datetime.now(timezone.utc)` and `width="stretch"` adopted) |
@@ -202,17 +203,13 @@ time.sleep(2 ** attempt)
 ```
 Read the owner and repository name from `settings.json` (`"github_repo": "owner/name"`). *(Completed in `scripts/github_sync.py` and `config/ProjConfig/settings.json`).*
 
-### F8: Housekeeping (R13–R15, R17, G15, G17) — ✅ *Framework tests (R14) & E2E test script (G10) Completed*
-- **Dependencies:** pin them in `requirements.txt`, e.g. `streamlit==1.x.y`, `altair==5.4.*`, `typing_extensions<4.16`. Then re-enable the bar chart. *(Completed: exact pins in `requirements.txt` & `dashboard/requirements.txt`; ECharts bar chart enabled in `dashboard/app.py`).*
-- **Framework tests:** fix the 4 failures, and mock `agy` in the trigger tests so they never start a real agent. *(Completed: 30/30 passing).*
-- **Workspace folders:** merge `workspace/Test` into `workspace/Tests` and update `settings.json`. *(Completed: legacy `workspace/Test` removed; `settings.json` uses `./workspace/Tests`).*
-- **Agent definitions:** keep `.agents/skills/*/SKILL.md` as the single source and delete `agents/*.md`, or generate one copy from the other. *(Completed: `agents/*.md` deleted; `.agents/skills/*/SKILL.md` is canonical).*
-- **Interval input (`app.js`):** use the same parser for validation and use, and set a minimum interval:
-```js
-const num = Number(value);
-return Number.isFinite(num) && num >= 0.5 && num <= 3600;
-```
-- **E2E tests:** add `cypress` to `workspace/package.json` and set `"test": "node Tests/Unit/app.test.js && node Tests/Unit/timer.test.js"`. *(Completed via `test:unit` + `test:e2e` in `workspace/package.json`).*
+### F8: Housekeeping (R13–R15, R17, G15, G17) — ✅ *Completed*
+- **Dependencies:** pinned exact versions in `requirements.txt` & `dashboard/requirements.txt`; ECharts bar chart enabled in `dashboard/app.py`.
+- **Framework tests:** fixed all failures and mocked `agy` in trigger tests (**38/38 passing**).
+- **Workspace folders:** removed legacy `workspace/Test` and updated `config/ProjConfig/settings.json` to `./workspace/Tests`.
+- **Agent definitions:** deleted `agents/*.md`; `.agents/skills/*/SKILL.md` is canonical.
+- **Interval input (`app.js`):** unified validation and parsing via `parseIntervalSeconds()` enforcing strict decimal format and `[0.5, 3600]` bounds (`timer.test.js` **33/33 passing**).
+- **E2E tests:** configured `test:unit`, `test:e2e`, and `test` in `workspace/package.json` (**12/12 passing**).
 
 ### F9: Close the spec gaps (G1–G4, G6, G7, G13)
 | Gap | Minimal implementation | Status |
