@@ -109,7 +109,7 @@ def load_environment():
                 print("Processed Ticket: None")
                 print("Errors: Missing GitHub credentials. Cannot start Orchestrator.")
                 print("Warnings: None")
-                print("Next Steps: Update config/mcp_servers.json with a valid GitHub Personal Access Token.")
+                print("Next Steps: Copy config/.env.example to .env (or update config/mcp_servers.json) with a valid GitHub Personal Access Token.")
                 sys.exit(1)
             else:
                 os.environ["GITHUB_PERSONAL_ACCESS_TOKEN"] = pat

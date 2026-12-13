@@ -84,8 +84,8 @@ echo "   - [x] read:user"
 echo "   - [x] user:email"
 echo "5. Scroll to the bottom and click 'Generate token'."
 echo "6. Copy your newly generated token."
-echo "7. Open 'config/mcp_servers.json' in your preferred code editor."
-echo "8. Replace the 'YOUR_GITHUB_PAT' placeholder with your copied token."
+echo "7. Recommended: Copy 'config/.env.example' to '.env' in the repository root and set GITHUB_PERSONAL_ACCESS_TOKEN."
+echo "8. Or open 'config/mcp_servers.json' and replace the 'YOUR_GITHUB_PAT' placeholder with your copied token."
 
 # Open browser based on OS
 if [[ "$OSTYPE" == "darwin"* ]]; then

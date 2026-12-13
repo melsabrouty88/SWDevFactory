@@ -20,8 +20,14 @@ class TestPhase1(unittest.TestCase):
             self.assertIn("@ishayoyo/excel-mcp", config["mcpServers"]["csv"]["args"])
 
     def test_env_example_exists(self):
-        # Deprecated: We now use mcp_servers.json exclusively.
-        pass
+        env_example_path = os.path.join(self.base_dir, 'config', '.env.example')
+        self.assertTrue(os.path.exists(env_example_path), "config/.env.example does not exist")
+        with open(env_example_path, 'r', encoding='utf-8') as f:
+            content = f.read()
+        self.assertIn("GITHUB_PERSONAL_ACCESS_TOKEN=YOUR_GITHUB_PAT", content)
+        self.assertIn("repo", content)
+        self.assertIn("workflow", content)
+        self.assertNotIn("ghp_", content)
 
     def test_requirements_schema_exists_and_valid(self):
         schema_path = os.path.join(self.base_dir, 'config', 'ProjConfig', 'schemas', 'requirements_schema.json')

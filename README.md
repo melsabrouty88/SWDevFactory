@@ -88,6 +88,13 @@ The repository is equipped with native 1-click execution scripts for both macOS/
 1. **First-Time Setup**: Double-click `setup.bat` from your File Explorer to create the virtual environment and install dependencies.
 2. **Launch Dashboard**: Double-click `run.bat` to boot up the system UI control plane.
 
+### Authentication (GitHub PAT)
+1. Copy the template environment file to the repository root:
+   ```bash
+   cp config/.env.example .env
+   ```
+2. Generate a GitHub Personal Access Token (classic) with scopes `repo`, `workflow`, `read:user`, and `user:email`, and set `GITHUB_PERSONAL_ACCESS_TOKEN` inside `.env` (already excluded by `.gitignore`). Alternatively, you can configure the token in `config/mcp_servers.json` for MCP server tools.
+
 ### Inside the Dashboard
 By default, `./run.sh` and `./run.bat` (together with `.streamlit/config.toml`) bind the Streamlit Dashboard exclusively to `127.0.0.1` (localhost-only) so triggers cannot be started from other hosts on your network.
 
