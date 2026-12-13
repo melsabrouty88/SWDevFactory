@@ -3,7 +3,7 @@
 **Scope:** [README.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/README.md) and [ROADMAP.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/ROADMAP.md), compared against `triggers/`, `dashboard/`, `scripts/`, `config/`, `.agents/`, `agents/`, `workspace/` and `tests/`.
 
 **What I ran:**
-- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Step 1): 33 tests, 33 passing (0 failures)**; **Step 2 (`R3`): 34 tests, 34 passing (0 failures)**.
+- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Steps 1–3): 36 tests, 36 passing (0 failures)**.
 - **Generated unit tests** (`node workspace/Tests/Unit/*.test.js`): all pass (**30/30 passing**).
 - **Cypress / E2E tests:** Originally not runnable via `npm test`; **Update (2026-10-17): `workspace/package.json` configured with `npm test` (`test:unit` + `test:e2e`), 12/12 E2E black-box tests passing**.
 
@@ -35,6 +35,8 @@
 | **R4** | High Risk | **Dashboard stuck on "running" on early exit / invalid input** | ✅ **RESOLVED** | Validated numeric ticket IDs in `dashboard/app.py` before writing `active_run.json`, added `active_run.json` reset to `idle` on credential failures in `run_orchestrator.py`, and added automatic PID liveness healing (`check_and_heal_stale_run`) in `scripts/agent_state_monitor.py`. |
 | **R5** | High Risk | **Manual & Scheduled Auto Run collision** | ✅ **RESOLVED** | Added `is_pipeline_busy()` check in `scripts/scheduler.py` that defers due scheduled auto runs by 30s when a manual run is active, preserving both runs without overwriting `config/schedule.json` or losing the `prioritization_queue`. |
 | **R6** | High Risk | **Network & subprocess timeouts** | ✅ **RESOLVED** | Added 15s HTTP timeouts in `scripts/github_sync.py`, 10s timeouts on GitHub API/`gh` calls in `triggers/run_orchestrator.py`, and 600s timeout on scheduled runs in `scripts/scheduler.py`. |
+| **R7** | High Risk | **"Pass" verification claims unproven by live test execution** | ✅ **RESOLVED** | Added `--run-tests` (`execute_test_file`) in `scripts/traceability_validator.py` and enabled it by default in `verify_traceability_gate()` (`scripts/github_sync.py`) and the Dashboard validator UI so `Pass` requires real exit code `0`. |
+| **G16** | Spec Gap | **Requirement status lifecycle drift (`requirements.csv` vs matrix)** | ✅ **RESOLVED** | Added `--sync-status` (`sync_csv_statuses`) and status drift checks in `scripts/traceability_validator.py` to synchronize `requirements.csv` (`Tested`/`In Progress`) with `traceability_matrix.csv`, and synced `REQ-1-01`/`REQ-1-02` to `Tested`. |
 | **R8** | Medium Risk | **Non-atomic writes to `active_run.json` & `schedule.json`** | ✅ **RESOLVED** | Implemented atomic `.tmp` write + `os.replace()` in `triggers/run_orchestrator.py`, `scripts/scheduler.py`, `scripts/agent_state_monitor.py`, and `scripts/github_sync.py`. |
 | **R9** | Medium Risk | **Unified PAT resolution across `run_orchestrator.py` & `github_sync.py`** | ✅ **RESOLVED** | Both `triggers/run_orchestrator.py` and `scripts/github_sync.py` now resolve `GITHUB_PERSONAL_ACCESS_TOKEN` consistently from environment variables first, falling back to `config/mcp_servers.json` and `config/mcp_config.json`. |
 | **R10** | Medium Risk | **GitHub sync retry tuning & configurable repository** | ✅ **RESOLVED** | Updated `scripts/github_sync.py` to read `github_repo` and `base_branch` from `config/ProjConfig/settings.json`, abort immediately on `4xx` HTTP errors (except `429`), and use exponential backoff (`2 ** attempt`). |
@@ -66,7 +68,7 @@
 | G13 | **Token and cost analytics**: README | The numbers in `token_usage.csv` are **estimates the agents wrote themselves**, not metered usage. The bar chart is disabled. | Unreliable |
 | G14 | **`config/.env.example` and PAT documentation**: ROADMAP P1 | Missing. | Missing |
 | G15 | **Configurable workspace**: README | `settings.json` sets `test_dir` to `workspace/Test`, but the tests live in `workspace/Tests`. Both folders exist. | Drift |
-| G16 | **Requirement status lifecycle** | `REQ-1-01` and `REQ-1-02` still say `Pending` in `requirements.csv` but `Pass` in the matrix. Nothing keeps the two in sync. *(Note: Auto-prioritization now detects this and scores Ticket #1 as incomplete until `status == 'Tested'`).* | Inconsistent |
+| G16 | **Requirement status lifecycle** | `REQ-1-01` and `REQ-1-02` previously said `Pending` in `requirements.csv` while `Pass` in the matrix. **Fixed:** `scripts/traceability_validator.py` now checks for status drift and `--sync-status` atomically syncs `requirements.csv` (`Tested`/`In Progress`) with `traceability_matrix.csv`; live workspace `REQ-1-01` & `REQ-1-02` synced to `Tested`. | ✅ **Resolved** |
 | G17 | **One source of truth for agent definitions**: README | There are two copies: `agents/*.md` and `.agents/skills/*/SKILL.md`. The trigger loads `agents/orchestrator_agent.md` and then never uses it. | Drift |
 
 ---
@@ -86,7 +88,7 @@
 | R4 | **Dashboard stuck on "running" forever.** The dashboard writes `running` *before* it starts the trigger. If the trigger stops early (non-numeric ticket ID rejected by argparse, missing PAT, missing `npx`, crash, killed process), nothing ever resets the status. The dashboard then reruns every 2 s indefinitely. | [app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py), [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py), `agent_state_monitor.py` | ✅ **Resolved** (Numeric check before write + `active_run.json` reset to `idle` on early exit + PID liveness healing) |
 | R5 | **No guard against concurrent runs.** Clicking twice, or one manual run plus a scheduled one, starts two pipelines. Both write the same CSVs and `active_run.json` and commit to the same branch. | `app.py`, `run_orchestrator.py`, `scripts/scheduler.py` | ✅ **Resolved** (`is_pipeline_busy()` defers scheduled Auto runs by 30s when Manual run is active; preserves Auto queue telemetry) |
 | R6 | **No timeouts.** `subprocess.run(agy …)` and `urlopen` can hang forever, and with R4 the UI never recovers. | [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py), [github_sync.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/github_sync.py) | ✅ **Resolved** (15s timeout on `urlopen` in `github_sync.py`, 10s on GitHub discovery, 30s on validator, 600s on scheduler) |
-| R7 | **"Pass" is a claim, not a check.** The validator trusts the `verification_status` text, which an agent (or `sed`) can set without running any test. | [traceability_validator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/traceability_validator.py) | Open |
+| R7 | **"Pass" is a claim, not a check.** The validator trusts the `verification_status` text, which an agent (or `sed`) can set without running any test. | [traceability_validator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/traceability_validator.py), [github_sync.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/github_sync.py) | ✅ **Resolved** (`--run-tests` executes unit/E2E suites; enforced in `verify_traceability_gate()` & Dashboard) |
 
 ### Medium
 | ID | Finding | Location | Status |
@@ -176,15 +178,15 @@ subprocess.Popen([sys.executable, trigger_script, "--ticket", ticket_id.strip()]
                  stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
 ```
 
-### F6: Make the traceability engine prove things (R7, R11, G8, G9, G12, G16) — ✅ *G8, G9, G12, R11 Completed*
+### F6: Make the traceability engine prove things (R7, R11, G8, G9, G12, G16) — ✅ *Completed*
 - **Validate first:** check columns against the JSON schemas, reject duplicate `req_id`s, and confine paths to the workspace: *(Completed in `scripts/traceability_validator.py`).*
 ```python
 full = os.path.realpath(os.path.join(base_dir, p))
 if not full.startswith(os.path.realpath(workspace_root) + os.sep): return False
 ```
 - **Reverse direction:** flag matrix rows whose `req_id` isn't in `requirements.csv`, and flag code or test files no requirement references. Optionally `grep` for the `@req_id` tags. *(Completed in `scripts/traceability_validator.py` via `run_bidirectional_validation`, `discover_unreferenced_workspace_files`, and `extract_req_ids_from_file`).*
-- **Run the tests instead of trusting the CSV:** add a `--run-tests` flag that executes each `unit_test_files` entry (`node …`) and the E2E runner, and only derives `Pass` from exit code 0.
-- Have the validator, not the agent, update both `verification_status` and `requirements.csv.status`.
+- **Run the tests instead of trusting the CSV:** added `--run-tests` (`execute_test_file()`) to execute mapped `.py`, `.js`, and `.cy.js` (`run_e2e_tests.js`) test suites, enabled by default in `github_sync.verify_traceability_gate()` and Dashboard UI.
+- **Keep CSV statuses synchronized:** added `--sync-status` (`sync_csv_statuses()`) and status drift checks so `traceability_matrix.csv` (`Pass`/`Fail`) and `requirements.csv` (`Tested`/`In Progress`) stay atomically aligned.
 
 ### F7: GitHub sync (R6, R10) — ✅ *Completed*
 ```python

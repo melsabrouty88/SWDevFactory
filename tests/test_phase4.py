@@ -283,5 +283,65 @@ class TestPhase4Integration(unittest.TestCase):
             with open(self.e2e_file, 'w') as f:
                 f.write("# Mock Content\n# @req_id: REQ-P4\n")
 
+    def test_traceability_validator_run_tests_rejects_failing_test(self):
+        """Verify R7: --run-tests executes mapped tests and rejects Pass claims when a test fails."""
+        import sys
+        with open(self.unit_file, 'w', encoding='utf-8') as f:
+            f.write("# @req_id: REQ-P4\nimport sys\nsys.exit(1)\n")
+        try:
+            res = subprocess.run(
+                [sys.executable, self.validator_script, '--run-tests'],
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("Live test execution failed", res.stderr)
+        finally:
+            with open(self.unit_file, 'w', encoding='utf-8') as f:
+                f.write("# Mock Content\n# @req_id: REQ-P4\n")
+
+    def test_traceability_validator_sync_status_and_drift(self):
+        """Verify G16 & R7: Status drift is flagged and --sync-status aligns requirements.csv with live test results."""
+        import sys
+        with open(self.req_csv, 'r', encoding='utf-8') as f:
+            orig_req_content = f.read()
+
+        try:
+            # Introduce status drift: REQ-P4 set to Pending while traceability_matrix.csv says Pass
+            with open(self.req_csv, 'r', encoding='utf-8', newline='') as f:
+                reader = csv.DictReader(f)
+                fields = reader.fieldnames
+                rows = list(reader)
+            for row in rows:
+                if row['req_id'] == 'REQ-P4':
+                    row['status'] = 'Pending'
+            with open(self.req_csv, 'w', encoding='utf-8', newline='') as f:
+                writer = csv.DictWriter(f, fieldnames=fields)
+                writer.writeheader()
+                writer.writerows(rows)
+
+            drift_res = subprocess.run(
+                [sys.executable, self.validator_script],
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(drift_res.returncode, 1)
+            self.assertIn("Status drift", drift_res.stderr)
+
+            sync_res = subprocess.run(
+                [sys.executable, self.validator_script, '--run-tests', '--sync-status'],
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(sync_res.returncode, 0, f"Validator --run-tests --sync-status failed:\n{sync_res.stderr}")
+            self.assertIn("Live test suites executed:", sync_res.stdout)
+
+            with open(self.req_csv, 'r', encoding='utf-8', newline='') as f:
+                synced_rows = {r['req_id']: r['status'] for r in csv.DictReader(f)}
+            self.assertEqual(synced_rows.get('REQ-P4'), 'Tested')
+        finally:
+            with open(self.req_csv, 'w', encoding='utf-8') as f:
+                f.write(orig_req_content)
+
 if __name__ == '__main__':
     unittest.main()

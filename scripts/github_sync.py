@@ -192,21 +192,24 @@ def ensure_feature_branch(ticket_id, create_git_branch=False):
     return branch_name
 
 
-def verify_traceability_gate(validator_script=VALIDATOR_SCRIPT):
+def verify_traceability_gate(validator_script=VALIDATOR_SCRIPT, run_tests=True):
     """
-    Runs `scripts/traceability_validator.py` to enforce G9 (reject builds/PRs on traceability failure).
+    Runs `scripts/traceability_validator.py` to enforce G9 & R7 (reject builds/PRs on traceability or test failure).
     Returns:
         tuple[bool, str]: (passed, output_text)
     """
     if not os.path.exists(validator_script):
         return False, f"Validator script not found at {validator_script}"
+    cmd = [sys.executable, validator_script]
+    if run_tests:
+        cmd.append("--run-tests")
     try:
         result = subprocess.run(
-            [sys.executable, validator_script],
+            cmd,
             cwd=BASE_DIR,
             capture_output=True,
             text=True,
-            timeout=30
+            timeout=60
         )
         combined = ((result.stdout or "") + "\n" + (result.stderr or "")).strip()
         return result.returncode == 0, combined

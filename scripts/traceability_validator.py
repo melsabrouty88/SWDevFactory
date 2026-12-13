@@ -10,11 +10,14 @@ Enforces strict forward and reverse traceability across:
     <-> Unit & E2E Test Files (workspace/Tests/*, workspace/Test/*)
 """
 
+import argparse
 import os
 import re
+import subprocess
 import sys
 import csv
 import json
+from datetime import datetime, timezone
 
 REQ_ID_TAG_PATTERN = re.compile(r"@req_id\s*:\s*([^\n\r*/]+)", re.IGNORECASE)
 REQ_TOKEN_PATTERN = re.compile(r"\b(REQ-[A-Za-z0-9_-]+)\b")
@@ -233,9 +236,109 @@ def build_traceability_sankey_option(reqs_rows, traces_rows):
     }
 
 
-def run_bidirectional_validation(base_dir=None, check_unreferenced_files=True, check_req_id_tags=True):
+def execute_test_file(base_dir, rel_path, cache, timeout=60):
     """
-    Executes forward, reverse, schema, and @req_id tag validation.
+    Executes a unit or E2E test artifact on disk and returns (passed, detail) (R7).
+    Caches results by command tuple so shared test runners execute once per validation run.
+    """
+    if not is_safe_workspace_path(base_dir, rel_path):
+        return False, f"Unsafe test path outside workspace: '{rel_path}'"
+
+    full_path = os.path.realpath(os.path.join(base_dir, rel_path.strip()))
+    if not os.path.isfile(full_path):
+        return False, f"Test file not found: '{rel_path}'"
+
+    lower = rel_path.lower()
+    if lower.endswith('.py'):
+        cmd = [sys.executable, full_path]
+    elif lower.endswith('.cy.js'):
+        e2e_runner = os.path.join(base_dir, 'workspace', 'Tests', 'E2E', 'run_e2e_tests.js')
+        if os.path.isfile(e2e_runner):
+            cmd = ['node', e2e_runner]
+        else:
+            cmd = ['node', full_path]
+    elif lower.endswith('.js'):
+        cmd = ['node', full_path]
+    else:
+        return False, f"Unsupported test file extension for '{rel_path}'"
+
+    cache_key = tuple(cmd)
+    if cache_key not in cache:
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=base_dir,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            snippet = combined.splitlines()[-1] if combined else f"exit code {proc.returncode}"
+            cache[cache_key] = (proc.returncode == 0, snippet)
+        except subprocess.TimeoutExpired:
+            cache[cache_key] = (False, f"timed out after {timeout}s")
+        except Exception as exc:
+            cache[cache_key] = (False, str(exc))
+
+    passed, detail = cache[cache_key]
+    return passed, f"{rel_path}: {detail}"
+
+
+def sync_csv_statuses(req_csv_path, trace_csv_path, req_pass_map):
+    """
+    Atomically synchronizes verification_status in traceability_matrix.csv and
+    status ('Tested' vs 'In Progress') in requirements.csv (R7, G16).
+    """
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with open(trace_csv_path, 'r', encoding='utf-8', newline='') as f:
+        trace_reader = csv.DictReader(f)
+        trace_fields = trace_reader.fieldnames or []
+        trace_rows = list(trace_reader)
+
+    for row in trace_rows:
+        r_id = (row.get('req_id') or '').strip()
+        if r_id in req_pass_map:
+            row['verification_status'] = 'Pass' if req_pass_map[r_id] else 'Fail'
+
+    trace_tmp = f"{trace_csv_path}.tmp"
+    with open(trace_tmp, 'w', encoding='utf-8', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=trace_fields, lineterminator='\n')
+        writer.writeheader()
+        writer.writerows(trace_rows)
+    os.replace(trace_tmp, trace_csv_path)
+
+    with open(req_csv_path, 'r', encoding='utf-8', newline='') as f:
+        req_reader = csv.DictReader(f)
+        req_fields = req_reader.fieldnames or []
+        req_rows = list(req_reader)
+
+    for row in req_rows:
+        r_id = (row.get('req_id') or '').strip()
+        if r_id in req_pass_map:
+            new_status = 'Tested' if req_pass_map[r_id] else 'In Progress'
+            if (row.get('status') or '').strip() != new_status:
+                row['status'] = new_status
+                if 'last_modification_date' in req_fields:
+                    row['last_modification_date'] = now_iso
+
+    req_tmp = f"{req_csv_path}.tmp"
+    with open(req_tmp, 'w', encoding='utf-8', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=req_fields, lineterminator='\n')
+        writer.writeheader()
+        writer.writerows(req_rows)
+    os.replace(req_tmp, req_csv_path)
+
+
+def run_bidirectional_validation(
+    base_dir=None,
+    check_unreferenced_files=True,
+    check_req_id_tags=True,
+    run_tests=False,
+    sync_status=False,
+):
+    """
+    Executes forward, reverse, schema, @req_id tag, and optional live-test validation.
     Returns:
         dict: {
             "passed": bool,
@@ -243,7 +346,8 @@ def run_bidirectional_validation(base_dir=None, check_unreferenced_files=True, c
             "req_count": int,
             "trace_count": int,
             "annotated_reqs": list[str],
-            "referenced_files_count": int
+            "referenced_files_count": int,
+            "tests_executed": int
         }
     """
     if base_dir is None:
@@ -261,6 +365,7 @@ def run_bidirectional_validation(base_dir=None, check_unreferenced_files=True, c
             "trace_count": 0,
             "annotated_reqs": [],
             "referenced_files_count": 0,
+            "tests_executed": 0,
         }
 
     errors = []
@@ -300,11 +405,14 @@ def run_bidirectional_validation(base_dir=None, check_unreferenced_files=True, c
     referenced_code = set()
     referenced_tests = set()
     annotated_reqs = set()
+    req_pass_map = {}
+    test_cache = {}
 
-    # 4. Forward Traceability Rules (Requirement -> Artifacts -> Verification Status)
+    # 4. Forward Traceability Rules (Requirement -> Artifacts -> Live Tests)
     for req_id, req_data in reqs.items():
         if req_id not in traces:
             errors.append(f"[{req_id}] Missing from traceability_matrix.csv")
+            req_pass_map[req_id] = False
             continue
 
         trace = traces[req_id]
@@ -322,14 +430,18 @@ def run_bidirectional_validation(base_dir=None, check_unreferenced_files=True, c
         for p in split_paths(e2e_ref):
             referenced_tests.add(p)
 
+        req_ok = True
+
         # Rule 2: Architecture Coverage
         if not arch_ref or not validate_file_exists(base_dir, arch_ref):
             errors.append(f"[{req_id}] Architecture document missing or invalid path: '{arch_ref}'")
+            req_ok = False
 
         # Rule 3: Code Coverage
         code_exists = bool(code_ref) and validate_file_exists(base_dir, code_ref)
         if not code_exists:
             errors.append(f"[{req_id}] Source code files missing or invalid path: '{code_ref}'")
+            req_ok = False
         elif check_req_id_tags:
             # Rule 3b (G8): Verify @req_id tag presence in at least one mapped source file
             found_in_mapped_code = False
@@ -344,17 +456,53 @@ def run_bidirectional_validation(base_dir=None, check_unreferenced_files=True, c
                 errors.append(
                     f"[{req_id}] Missing '@req_id: {req_id}' annotation in mapped source code files: '{code_ref}'"
                 )
+                req_ok = False
 
         # Rule 4: Test Coverage
-        if not unit_ref or not validate_file_exists(base_dir, unit_ref):
+        unit_exists = bool(unit_ref) and validate_file_exists(base_dir, unit_ref)
+        if not unit_exists:
             errors.append(f"[{req_id}] Unit test files missing or invalid path: '{unit_ref}'")
+            req_ok = False
 
-        if not e2e_ref or not validate_file_exists(base_dir, e2e_ref):
+        e2e_exists = bool(e2e_ref) and validate_file_exists(base_dir, e2e_ref)
+        if not e2e_exists:
             errors.append(f"[{req_id}] SW (E2E) test files missing or invalid path: '{e2e_ref}'")
+            req_ok = False
 
-        # Rule 5: Status Verification
-        if trace.get('verification_status') != "Pass":
-            errors.append(f"[{req_id}] Verification status is not 'Pass' (Current: '{trace.get('verification_status')}')")
+        # Rule 4b (R7): Live Test Execution (--run-tests)
+        if run_tests:
+            for p in split_paths(unit_ref) + split_paths(e2e_ref):
+                if is_safe_workspace_path(base_dir, p) and os.path.isfile(os.path.join(base_dir, p)):
+                    test_passed, test_detail = execute_test_file(base_dir, p, test_cache)
+                    if not test_passed:
+                        errors.append(f"[{req_id}] Live test execution failed: {test_detail}")
+                        req_ok = False
+            req_pass_map[req_id] = req_ok
+        else:
+            req_pass_map[req_id] = req_ok and (trace.get('verification_status') == "Pass")
+
+    # 4c. Optional CSV Status Synchronization (--sync-status) (R7, G16)
+    if sync_status:
+        sync_csv_statuses(req_csv_path, trace_csv_path, req_pass_map)
+        for req_id, passed_flag in req_pass_map.items():
+            if req_id in traces:
+                traces[req_id]['verification_status'] = 'Pass' if passed_flag else 'Fail'
+            if req_id in reqs:
+                reqs[req_id]['status'] = 'Tested' if passed_flag else 'In Progress'
+
+    # 4d. Rule 5: Verification Status & Requirements Status Lifecycle Consistency (G16)
+    for req_id, req_data in reqs.items():
+        if req_id not in traces:
+            continue
+        trace = traces[req_id]
+        verif_status = trace.get('verification_status')
+        if verif_status != "Pass":
+            errors.append(f"[{req_id}] Verification status is not 'Pass' (Current: '{verif_status}')")
+        elif (req_data.get('status') or '').strip() != "Tested":
+            errors.append(
+                f"[{req_id}] Status drift: traceability_matrix.csv is 'Pass' "
+                f"but requirements.csv status is '{req_data.get('status')}' (expected 'Tested')"
+            )
 
     # 5. Reverse Traceability Rules (G8)
     # 5a: Orphaned rows in traceability_matrix.csv (req_id not in requirements.csv)
@@ -390,12 +538,30 @@ def run_bidirectional_validation(base_dir=None, check_unreferenced_files=True, c
         "trace_count": len(traces),
         "annotated_reqs": sorted(annotated_reqs),
         "referenced_files_count": len(referenced_arch) + len(referenced_code) + len(referenced_tests),
+        "tests_executed": len(test_cache),
     }
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Bidirectional Traceability Engine & Schema Validator.")
+    parser.add_argument(
+        "--run-tests",
+        action="store_true",
+        help="Execute mapped unit and E2E tests and prove verification_status via real exit codes (R7).",
+    )
+    parser.add_argument(
+        "--sync-status",
+        action="store_true",
+        help="Synchronize traceability_matrix.csv verification_status and requirements.csv status atomically (G16).",
+    )
+    args = parser.parse_args()
+
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-    result = run_bidirectional_validation(base_dir=base_dir)
+    result = run_bidirectional_validation(
+        base_dir=base_dir,
+        run_tests=args.run_tests,
+        sync_status=args.sync_status,
+    )
 
     if not result["passed"]:
         print("=== Traceability Validation FAILED ===", file=sys.stderr)
@@ -404,10 +570,11 @@ def main():
         sys.exit(1)
 
     print("=== Traceability Validation PASSED ===")
+    extra = f" | Live test suites executed: {result['tests_executed']}" if args.run_tests else ""
     print(
         f"All {result['req_count']} requirements are bidirectionally mapped, "
         f"@req_id-annotated ({len(result['annotated_reqs'])}/{result['req_count']}), "
-        f"implemented, and tested across {result['referenced_files_count']} workspace artifacts."
+        f"implemented, and tested across {result['referenced_files_count']} workspace artifacts{extra}."
     )
     sys.exit(0)
 

@@ -1,5 +1,6 @@
 import streamlit as st
 import os
+import sys
 import json
 import subprocess
 import pandas as pd
@@ -389,10 +390,20 @@ with tab_traceability:
 
             # 4. Traceability Engine Validator Trigger
             st.subheader("Traceability Engine Validator")
-            st.markdown("Run the strict bidirectional validation script to mathematically prove forward coverage, `@req_id` annotations, and zero orphaned/unreferenced files.")
+            st.markdown("Run the strict bidirectional validation script to mathematically prove forward coverage, `@req_id` annotations, live test execution, and zero orphaned/unreferenced files.")
+            val_col1, val_col2 = st.columns(2)
+            with val_col1:
+                run_live_tests = st.checkbox("Execute live unit & E2E tests (--run-tests)", value=True)
+            with val_col2:
+                sync_csv_status = st.checkbox("Sync CSV statuses (--sync-status)", value=False)
             if st.button("🔍 Run Traceability Validator"):
                 val_script = os.path.join(settings['base_dir'], 'scripts', 'traceability_validator.py')
-                val_result = subprocess.run(['python3', val_script], capture_output=True, text=True)
+                val_cmd = [sys.executable, val_script]
+                if run_live_tests:
+                    val_cmd.append('--run-tests')
+                if sync_csv_status:
+                    val_cmd.append('--sync-status')
+                val_result = subprocess.run(val_cmd, capture_output=True, text=True)
                 if val_result.returncode == 0:
                     st.success("Traceability Matrix is 100% Valid!")
                     st.code(val_result.stdout)
