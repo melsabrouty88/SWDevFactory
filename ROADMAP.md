@@ -31,7 +31,7 @@ This roadmap breaks down the development of the Multi-Agent Software Factory int
 │   │   └── traceability_matrix.csv
 │   ├── Architecture/
 │   ├── Code/
-│   └── Test/
+│   └── Tests/
 ├── agents/
 │   └── orchestrator_agent.md
 └── triggers/
@@ -93,8 +93,8 @@ This roadmap breaks down the development of the Multi-Agent Software Factory int
 ├── scripts/
 │   ├── traceability_validator.py
 │   └── report_generator.py
-└── workspace/Test/
-    └── e2e/
+└── workspace/Tests/
+    └── E2E/
 ```
 
 ## Phase 5: Dashboard & UI Integration

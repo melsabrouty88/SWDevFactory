@@ -7,7 +7,7 @@ Enforces strict forward and reverse traceability across:
     <-> Traceability Matrix (traceability_matrix.csv)
     <-> Architecture Blueprints (workspace/Architecture/*.md)
     <-> Source Code Files & @req_id Annotations (workspace/Code/*)
-    <-> Unit & E2E Test Files (workspace/Tests/*, workspace/Test/*)
+    <-> Unit & E2E Test Files (workspace/Tests/*)
 """
 
 import argparse
@@ -123,10 +123,10 @@ def _is_test_case_filename(filename):
     )
 
 
-def discover_unreferenced_workspace_files(base_dir, referenced_arch, referenced_code, referenced_tests):
+def discover_unreferenced_workspace_files(base_dir, referenced_arch, referenced_code, referenced_tests, test_dir=None):
     """
-    Scans workspace/Architecture, workspace/Code, workspace/Tests, and workspace/Test
-    to detect orphaned/unreferenced physical files (G8).
+    Scans workspace/Architecture, workspace/Code, and configured test_dir (default: workspace/Tests)
+    to detect orphaned/unreferenced physical files (G8, G15).
     """
     unreferenced = []
 
@@ -154,18 +154,18 @@ def discover_unreferenced_workspace_files(base_dir, referenced_arch, referenced_
                 if rel not in referenced_code:
                     unreferenced.append(f"[Reverse Traceability] Unreferenced source code file on disk: '{rel}'")
 
-    # 3. Check Test Case files in workspace/Tests and workspace/Test
-    for test_folder in ('Tests', 'Test'):
-        t_dir = os.path.join(base_dir, 'workspace', test_folder)
-        if os.path.isdir(t_dir):
-            for root, dirs, files in os.walk(t_dir):
-                dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('__pycache__', 'node_modules')]
-                for fname in files:
-                    if not _is_test_case_filename(fname):
-                        continue
-                    rel = os.path.relpath(os.path.join(root, fname), base_dir).replace("\\", "/")
-                    if rel not in referenced_tests:
-                        unreferenced.append(f"[Reverse Traceability] Unreferenced test file on disk: '{rel}'")
+    # 3. Check Test Case files in configured test_dir (defaults to workspace/Tests)
+    configured_test_rel = (test_dir or os.path.join('workspace', 'Tests')).strip()
+    t_dir = configured_test_rel if os.path.isabs(configured_test_rel) else os.path.join(base_dir, configured_test_rel)
+    if os.path.isdir(t_dir):
+        for root, dirs, files in os.walk(t_dir):
+            dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('__pycache__', 'node_modules')]
+            for fname in files:
+                if not _is_test_case_filename(fname):
+                    continue
+                rel = os.path.relpath(os.path.join(root, fname), base_dir).replace("\\", "/")
+                if rel not in referenced_tests:
+                    unreferenced.append(f"[Reverse Traceability] Unreferenced test file on disk: '{rel}'")
 
     return sorted(unreferenced)
 
@@ -523,11 +523,12 @@ def run_bidirectional_validation(
                             f"[{tag_req_id}] Dangling @req_id annotation in '{p}' (not found in requirements.csv)"
                         )
 
-    # 5c: Unreferenced physical files in workspace/Architecture, workspace/Code, workspace/Tests
+    # 5c: Unreferenced physical files in workspace/Architecture, workspace/Code, and configured test_dir
     if check_unreferenced_files:
+        configured_test_dir = settings.get('paths', {}).get('test_dir', './workspace/Tests')
         errors.extend(
             discover_unreferenced_workspace_files(
-                base_dir, referenced_arch, referenced_code, referenced_tests
+                base_dir, referenced_arch, referenced_code, referenced_tests, test_dir=configured_test_dir
             )
         )
 

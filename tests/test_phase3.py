@@ -13,7 +13,7 @@ class TestPhase3Integration(unittest.TestCase):
         cls.req_csv = os.path.join(cls.base_dir, 'workspace', 'Requirements', 'requirements.csv')
         cls.trace_csv = os.path.join(cls.base_dir, 'workspace', 'Requirements', 'traceability_matrix.csv')
         cls.code_dir = os.path.join(cls.base_dir, 'workspace', 'Code')
-        cls.test_dir = os.path.join(cls.base_dir, 'workspace', 'Test')
+        cls.test_dir = os.path.join(cls.base_dir, 'workspace', 'Tests', 'Unit')
         
         # Ensure workspace directories exist
         os.makedirs(cls.code_dir, exist_ok=True)
@@ -155,7 +155,7 @@ class TestPhase3Integration(unittest.TestCase):
             f.write('import unittest\n')
             f.write('import sys\n')
             f.write('import os\n')
-            f.write('sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "Code")))\n')
+            f.write('sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "Code")))\n')
             f.write('import math_module\n\n')
             f.write('class TestMathModule(unittest.TestCase):\n')
             f.write('    def test_add(self):\n')
@@ -176,7 +176,7 @@ class TestPhase3Integration(unittest.TestCase):
             fieldnames = reader.fieldnames
             for row in reader:
                 if row['req_id'] == 'REQ-PHASE3':
-                    row['unit_test_files'] = 'workspace/Test/test_math_module.py'
+                    row['unit_test_files'] = 'workspace/Tests/Unit/test_math_module.py'
                     row['verification_status'] = 'Pass'
                 updated_rows.append(row)
         

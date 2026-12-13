@@ -3,7 +3,7 @@
 **Scope:** [README.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/README.md) and [ROADMAP.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/ROADMAP.md), compared against `triggers/`, `dashboard/`, `scripts/`, `config/`, `.agents/`, `agents/`, `workspace/` and `tests/`.
 
 **What I ran:**
-- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Steps 1–3): 36 tests, 36 passing (0 failures)**.
+- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Steps 1–3): 36 tests, 36 passing (0 failures)**; **Track A (`G17`, `G15`): 37 tests, 37 passing (0 failures)**.
 - **Generated unit tests** (`node workspace/Tests/Unit/*.test.js`): all pass (**30/30 passing**).
 - **Cypress / E2E tests:** Originally not runnable via `npm test`; **Update (2026-10-17): `workspace/package.json` configured with `npm test` (`test:unit` + `test:e2e`), 12/12 E2E black-box tests passing**.
 
@@ -29,6 +29,7 @@
 | **G10** | Spec Gap | **Test runner scripts in `workspace/package.json`** | ✅ **RESOLVED** | Updated `workspace/package.json` with `test:unit`, `test:e2e`, and `test` scripts executing all 30 unit tests and 12 E2E black-box tests (`npm test`). |
 | **G11** | Spec Gap | **CSV MCP (`@ishayoyo/excel-mcp`) in `mcp_servers.json`** | ✅ **RESOLVED** | Restored the `csv` MCP server entry in `config/mcp_servers.json` alongside `github` and unified config loading fallback in `run_orchestrator.py`. |
 | **G12** | Spec Gap | **CSV schemas enforced** | ✅ **RESOLVED** | Implemented `validate_csv_schemas()` in `scripts/traceability_validator.py` to validate `requirements.csv` and `traceability_matrix.csv` headers against `config/ProjConfig/schemas/*.json`. |
+| **G15** | Spec Gap | **Workspace test directory drift (`Test` vs `Tests`)** | ✅ **RESOLVED** | Removed legacy `workspace/Test` directory, updated `config/ProjConfig/settings.json` (`test_dir: "./workspace/Tests"`), aligned `.agents/skills/unit_test_agent/SKILL.md`, `.agents/skills/sw_test_agent/SKILL.md`, and `scripts/traceability_validator.py`. |
 | **G17** | Spec Gap | **One source of truth for agent definitions** | ✅ **RESOLVED** | Consolidated all agent definitions into `.agents/skills/*/SKILL.md`, removed duplicate `agents/*.md` files, updated `triggers/run_orchestrator.py` to load and log the canonical skill definition, and updated `dashboard/app.py` to count subagents dynamically from `.agents/skills/*_agent/SKILL.md`. |
 | **R1** | Critical Risk | **Exposed GitHub PAT & Git tracking protection** | ✅ **RESOLVED** | Verified token is revoked (`401 Bad credentials`), added sensitive files to `.gitignore`, and applied `--skip-worktree` on `config/mcp_config.json`. |
 | **R2** | Critical Risk | **Unbounded dashboard network & unrestricted `agy` permissions** | ✅ **RESOLVED** | Bound Streamlit Dashboard to `127.0.0.1` via `.streamlit/config.toml`, `run.sh`, and `run.bat`; removed `--dangerously-skip-permissions` and `shell=True` in `triggers/run_orchestrator.py` with explicit rejection guard in `build_agy_command()`. |
@@ -68,7 +69,7 @@
 | G12 | **CSV schemas enforced**: ROADMAP P1 | *(Originally: `config/ProjConfig/schemas/*.json` were unused.)* **Fixed:** `validate_csv_schemas()` in [scripts/traceability_validator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/traceability_validator.py) validates both CSV headers against `requirements_schema.json` and `traceability_schema.json`. | ✅ **Resolved** |
 | G13 | **Token and cost analytics**: README | The numbers in `token_usage.csv` are **estimates the agents wrote themselves**, not metered usage. The bar chart is disabled. | Unreliable |
 | G14 | **`config/.env.example` and PAT documentation**: ROADMAP P1 | Missing. | Missing |
-| G15 | **Configurable workspace**: README | `settings.json` sets `test_dir` to `workspace/Test`, but the tests live in `workspace/Tests`. Both folders exist. | Drift |
+| G15 | **Configurable workspace**: README | *(Originally: `settings.json` set `test_dir` to `workspace/Test` while tests lived in `workspace/Tests`.)* **Fixed:** Removed legacy `workspace/Test`, updated [settings.json](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/config/ProjConfig/settings.json) to `./workspace/Tests`, and aligned test path references in skills, validator, and tests. | ✅ **Resolved** |
 | G16 | **Requirement status lifecycle** | `REQ-1-01` and `REQ-1-02` previously said `Pending` in `requirements.csv` while `Pass` in the matrix. **Fixed:** `scripts/traceability_validator.py` now checks for status drift and `--sync-status` atomically syncs `requirements.csv` (`Tested`/`In Progress`) with `traceability_matrix.csv`; live workspace `REQ-1-01` & `REQ-1-02` synced to `Tested`. | ✅ **Resolved** |
 | G17 | **One source of truth for agent definitions**: README | *(Originally: Duplicate copies in `agents/*.md` and `.agents/skills/*/SKILL.md`.)* **Fixed:** Removed `agents/*.md`; `.agents/skills/*/SKILL.md` is now the sole source of truth, loaded and logged in [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py) and counted dynamically on the Dashboard Home tab. | ✅ **Resolved** |
 
@@ -201,7 +202,7 @@ Read the owner and repository name from `settings.json` (`"github_repo": "owner/
 ### F8: Housekeeping (R13–R15, R17, G15, G17) — ✅ *Framework tests (R14) & E2E test script (G10) Completed*
 - **Dependencies:** pin them in `requirements.txt`, e.g. `streamlit==1.x.y`, `altair==5.4.*`, `typing_extensions<4.16`. Then re-enable the bar chart.
 - **Framework tests:** fix the 4 failures, and mock `agy` in the trigger tests so they never start a real agent. *(Completed: 30/30 passing).*
-- **Workspace folders:** merge `workspace/Test` into `workspace/Tests` and update `settings.json`.
+- **Workspace folders:** merge `workspace/Test` into `workspace/Tests` and update `settings.json`. *(Completed: legacy `workspace/Test` removed; `settings.json` uses `./workspace/Tests`).*
 - **Agent definitions:** keep `.agents/skills/*/SKILL.md` as the single source and delete `agents/*.md`, or generate one copy from the other. *(Completed: `agents/*.md` deleted; `.agents/skills/*/SKILL.md` is canonical).*
 - **Interval input (`app.js`):** use the same parser for validation and use, and set a minimum interval:
 ```js

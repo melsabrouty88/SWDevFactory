@@ -15,8 +15,8 @@ class TestPhase4Integration(unittest.TestCase):
         # Directories
         cls.arch_dir = os.path.join(cls.base_dir, 'workspace', 'Architecture')
         cls.code_dir = os.path.join(cls.base_dir, 'workspace', 'Code')
-        cls.unit_test_dir = os.path.join(cls.base_dir, 'workspace', 'Test')
-        cls.e2e_test_dir = os.path.join(cls.base_dir, 'workspace', 'Test', 'e2e')
+        cls.unit_test_dir = os.path.join(cls.base_dir, 'workspace', 'Tests', 'Unit')
+        cls.e2e_test_dir = os.path.join(cls.base_dir, 'workspace', 'Tests', 'E2E')
         
         os.makedirs(cls.arch_dir, exist_ok=True)
         os.makedirs(cls.code_dir, exist_ok=True)
@@ -70,8 +70,8 @@ class TestPhase4Integration(unittest.TestCase):
             "req_id": "REQ-P4",
             "architecture_doc_ref": "workspace/Architecture/req_p4_design.md",
             "source_code_files": "workspace/Code/p4_module.py",
-            "unit_test_files": "workspace/Test/test_p4_module.py",
-            "sw_test_case_id": "workspace/Test/e2e/test_p4_e2e.py",
+            "unit_test_files": "workspace/Tests/Unit/test_p4_module.py",
+            "sw_test_case_id": "workspace/Tests/E2E/test_p4_e2e.py",
             "verification_status": "Pass"
         }
         with open(cls.trace_csv, 'a', newline='') as f:
@@ -101,7 +101,7 @@ class TestPhase4Integration(unittest.TestCase):
         with open(agent_path, 'r', encoding='utf-8') as f:
             content = f.read()
             self.assertIn("acceptance_criteria", content)
-            self.assertIn("workspace/Test/e2e/", content)
+            self.assertIn("workspace/Tests/E2E/", content)
             self.assertIn("sw_test_case_id", content)
             self.assertIn("github_sync_errors.log", content)
 
@@ -197,8 +197,8 @@ class TestPhase4Integration(unittest.TestCase):
                     "req_id": "REQ-ORPHAN-999",
                     "architecture_doc_ref": "workspace/Architecture/req_p4_design.md",
                     "source_code_files": "workspace/Code/p4_module.py",
-                    "unit_test_files": "workspace/Test/test_p4_module.py",
-                    "sw_test_case_id": "workspace/Test/e2e/test_p4_e2e.py",
+                    "unit_test_files": "workspace/Tests/Unit/test_p4_module.py",
+                    "sw_test_case_id": "workspace/Tests/E2E/test_p4_e2e.py",
                     "verification_status": "Pass"
                 })
             res_orphan_row = subprocess.run(['python3', self.validator_script], capture_output=True, text=True)
@@ -342,6 +342,16 @@ class TestPhase4Integration(unittest.TestCase):
         finally:
             with open(self.req_csv, 'w', encoding='utf-8') as f:
                 f.write(orig_req_content)
+
+    def test_workspace_test_dir_consolidated(self):
+        """Verify G15: settings.json points to ./workspace/Tests and legacy workspace/Test is removed."""
+        import json
+        settings_path = os.path.join(self.base_dir, 'config', 'ProjConfig', 'settings.json')
+        with open(settings_path, 'r', encoding='utf-8') as f:
+            settings = json.load(f)
+        self.assertEqual(settings.get('paths', {}).get('test_dir'), './workspace/Tests')
+        self.assertTrue(os.path.isdir(os.path.join(self.base_dir, 'workspace', 'Tests')))
+        self.assertFalse(os.path.exists(os.path.join(self.base_dir, 'workspace', 'Test')))
 
 if __name__ == '__main__':
     unittest.main()
