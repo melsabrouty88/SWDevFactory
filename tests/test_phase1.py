@@ -224,6 +224,25 @@ class TestPhase1(unittest.TestCase):
             self.assertEqual(proc.returncode, 0)
             self.assertEqual(proc.stdout, payload)
 
+    def test_trigger_script_fails_when_agy_missing(self):
+        trigger_path = os.path.join(self.base_dir, 'triggers', 'run_orchestrator.py')
+        active_run_path = os.path.join(self.base_dir, 'logs', 'active_run.json')
+
+        env = os.environ.copy()
+        env['GITHUB_PERSONAL_ACCESS_TOKEN'] = 'test_token'
+        env['AGY_CLI_PATH'] = '/nonexistent/agy'
+
+        result = subprocess.run([trigger_path, '--ticket', '42'], env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Status: FAILED", result.stdout)
+        self.assertNotIn("SIMULATED", result.stdout)
+
+        with open(active_run_path, 'r', encoding='utf-8') as f:
+            state = json.load(f)
+        self.assertEqual(state.get("status"), "idle")
+        self.assertEqual(state.get("last_result"), "FAILED")
+        self.assertTrue(state.get("last_error"))
+
 if __name__ == '__main__':
     unittest.main()
 

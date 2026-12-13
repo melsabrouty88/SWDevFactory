@@ -621,20 +621,12 @@ def invoke_orchestrator(mode, ticket_id=None):
         logger.error(f"Antigravity CLI timed out after {agy_timeout}s.")
         success = False
         error_msg = f"Antigravity CLI timed out after {agy_timeout}s."
-    except (FileNotFoundError, PermissionError) as sim_exc:
-        logger.warning(f"{sim_exc}. Falling back to Simulated Mock Execution for UI Demonstration.")
-        print("\n[WARNING] Antigravity CLI unavailable in current environment. Running in SIMULATED mode.")
-        wp_sim = agent_state_monitor.inspect_workspace_progress(ticket_id, base_dir=BASE_DIR)
-        for stg in wp_sim["stages"][:5]:
-            update_status(
-                stg["agent"],
-                stg["progress_weight"],
-                f"[SIMULATED | Disk: {stg['status'].upper()}] {stg['detail']}",
-                stage_status=stg["status"] if stg["status"] == "completed" else "running",
-            )
-        success = True
-        error_msg = "None"
-        warnings_msg = "Ran in SIMULATED mode because 'agy' CLI was inaccessible."
+    except (FileNotFoundError, PermissionError) as cli_exc:
+        logger.error(f"Antigravity CLI unavailable or blocked: {cli_exc}")
+        update_status("Antigravity Engine", 0, f"[FAILED] {cli_exc}", stage_status="failed")
+        success = False
+        error_msg = str(cli_exc)
+        warnings_msg = "Execution aborted: 'agy' CLI is unavailable or blocked (no simulated fallback)."
     except Exception as e:
         logger.error(f"Failed to execute agy CLI: {e}")
         success = False
@@ -687,6 +679,7 @@ def invoke_orchestrator(mode, ticket_id=None):
         "last_pr_status": pr_result.get("status", "N/A"),
         "last_pr_url": pr_result.get("url"),
         "last_result": "SUCCESS" if success else "FAILED",
+        "last_error": None if success else error_msg,
         "stages": final_wp["stages"],
         "prioritization_queue": queue_summary,
     }

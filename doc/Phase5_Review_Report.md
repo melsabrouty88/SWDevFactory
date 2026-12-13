@@ -3,7 +3,7 @@
 **Scope:** [README.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/README.md) and [ROADMAP.md](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/ROADMAP.md), compared against `triggers/`, `dashboard/`, `scripts/`, `config/`, `.agents/`, `agents/`, `workspace/` and `tests/`.
 
 **What I ran:**
-- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Step 1): 33 tests, 33 passing (0 failures)**.
+- **Framework tests** (`python -m unittest discover -s tests`): Originally 22 tests (**4 failures**); **Update (2026-10-17): 30 tests, 30 passing (0 failures)**; **Update (2026-12-13, Security Hardening Step 1): 33 tests, 33 passing (0 failures)**; **Step 2 (`R3`): 34 tests, 34 passing (0 failures)**.
 - **Generated unit tests** (`node workspace/Tests/Unit/*.test.js`): all pass (**30/30 passing**).
 - **Cypress / E2E tests:** Originally not runnable via `npm test`; **Update (2026-10-17): `workspace/package.json` configured with `npm test` (`test:unit` + `test:e2e`), 12/12 E2E black-box tests passing**.
 
@@ -31,6 +31,7 @@
 | **G12** | Spec Gap | **CSV schemas enforced** | ✅ **RESOLVED** | Implemented `validate_csv_schemas()` in `scripts/traceability_validator.py` to validate `requirements.csv` and `traceability_matrix.csv` headers against `config/ProjConfig/schemas/*.json`. |
 | **R1** | Critical Risk | **Exposed GitHub PAT & Git tracking protection** | ✅ **RESOLVED** | Verified token is revoked (`401 Bad credentials`), added sensitive files to `.gitignore`, and applied `--skip-worktree` on `config/mcp_config.json`. |
 | **R2** | Critical Risk | **Unbounded dashboard network & unrestricted `agy` permissions** | ✅ **RESOLVED** | Bound Streamlit Dashboard to `127.0.0.1` via `.streamlit/config.toml`, `run.sh`, and `run.bat`; removed `--dangerously-skip-permissions` and `shell=True` in `triggers/run_orchestrator.py` with explicit rejection guard in `build_agy_command()`. |
+| **R3** | High Risk | **Silent false success when `agy` CLI is missing** | ✅ **RESOLVED** | Removed simulated-success fallback in `triggers/run_orchestrator.py`; missing or blocked `agy` CLI now marks `stage_status="failed"`, records `last_error` in `logs/active_run.json`, prints `Status: FAILED`, skips PR creation, and exits with code `1`. |
 | **R4** | High Risk | **Dashboard stuck on "running" on early exit / invalid input** | ✅ **RESOLVED** | Validated numeric ticket IDs in `dashboard/app.py` before writing `active_run.json`, added `active_run.json` reset to `idle` on credential failures in `run_orchestrator.py`, and added automatic PID liveness healing (`check_and_heal_stale_run`) in `scripts/agent_state_monitor.py`. |
 | **R5** | High Risk | **Manual & Scheduled Auto Run collision** | ✅ **RESOLVED** | Added `is_pipeline_busy()` check in `scripts/scheduler.py` that defers due scheduled auto runs by 30s when a manual run is active, preserving both runs without overwriting `config/schedule.json` or losing the `prioritization_queue`. |
 | **R6** | High Risk | **Network & subprocess timeouts** | ✅ **RESOLVED** | Added 15s HTTP timeouts in `scripts/github_sync.py`, 10s timeouts on GitHub API/`gh` calls in `triggers/run_orchestrator.py`, and 600s timeout on scheduled runs in `scripts/scheduler.py`. |
@@ -81,7 +82,7 @@
 ### High
 | ID | Finding | Location | Status |
 |---|---|---|---|
-| R3 | **Silent false success**, which breaks the README's own rule against silent failures. (a) When `agy` is missing, simulated mode reports `Status: SUCCESS`. (b) When the CLI exits 0, the run is reported as successful even if no work was produced. *(Update: Added explicit `Warnings: Ran in SIMULATED mode...` in Execution Summary).* | [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py) | Mitigated |
+| R3 | **Silent false success**, which breaks the README's own rule against silent failures. (a) When `agy` is missing, simulated mode reports `Status: SUCCESS`. (b) When the CLI exits 0, the run is reported as successful even if no work was produced. | [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py) | ✅ **Resolved** (Simulated-success branch removed; missing/blocked `agy` fails explicitly with exit code `1` and `last_error` in `active_run.json`) |
 | R4 | **Dashboard stuck on "running" forever.** The dashboard writes `running` *before* it starts the trigger. If the trigger stops early (non-numeric ticket ID rejected by argparse, missing PAT, missing `npx`, crash, killed process), nothing ever resets the status. The dashboard then reruns every 2 s indefinitely. | [app.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/dashboard/app.py), [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py), `agent_state_monitor.py` | ✅ **Resolved** (Numeric check before write + `active_run.json` reset to `idle` on early exit + PID liveness healing) |
 | R5 | **No guard against concurrent runs.** Clicking twice, or one manual run plus a scheduled one, starts two pipelines. Both write the same CSVs and `active_run.json` and commit to the same branch. | `app.py`, `run_orchestrator.py`, `scripts/scheduler.py` | ✅ **Resolved** (`is_pipeline_busy()` defers scheduled Auto runs by 30s when Manual run is active; preserves Auto queue telemetry) |
 | R6 | **No timeouts.** `subprocess.run(agy …)` and `urlopen` can hang forever, and with R4 the UI never recovers. | [run_orchestrator.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/triggers/run_orchestrator.py), [github_sync.py](file:///Users/user/AIDev/AntiGravity_Projects/SWDevFactory/scripts/github_sync.py) | ✅ **Resolved** (15s timeout on `urlopen` in `github_sync.py`, 10s on GitHub discovery, 30s on validator, 600s on scheduler) |
@@ -126,7 +127,7 @@ if not pat or pat.startswith(("YOUR_", "ghp_demo")):
 - Dropped `--dangerously-skip-permissions` and added an explicit rejection guard in `build_agy_command()` (`triggers/run_orchestrator.py`).
 - Invoked `agy` without a shell (`shell=False`, `input=user_instruction`, `timeout=AGY_TIMEOUT_SECONDS`).
 
-### F3: Honest status reporting (R3, R4, R6, R8, G5) — ✅ *Atomic writes (R8), early-exit reset (R4), PID liveness healing & disk-backed stage monitor (G5) Completed*
+### F3: Honest status reporting (R3, R4, R6, R8, G5) — ✅ *Completed*
 Wrap the whole trigger so the status file is **always** finalized, written atomically, and includes the process ID (PID) so the dashboard can spot dead runs:
 ```python
 def write_status(**state):
